@@ -32,13 +32,23 @@ const oldMod = () => gameAlive() && game.ver !== VERSION
 const muted = () => cmd && 'mute' in cmd ? cmd.mute : !!(game && game.muted)
 const left = () => cmd && 'leave' in cmd ? cmd.leave : !!(game && game.left)
 
-// ---- who may sit where: one seat per player in the match, matched by name and hero ----
+// ---- who may sit where: one seat per hero in the match ----
 const roster = () => (game && Array.isArray(game.roster) ? game.roster : []).slice(0, 24).map(x => ({ h: isHero(x && x.h) ? x.h : '', n: clean(x && x.n), s: x && x.s }))
 function seatOf (p) {
   if (p.test) return allowTest ? 'test|' + p.id : ''
-  const n = clean(p.name), h = p.hero
-  if (!n || (n === clean(game && game.name) && h === ((game && game.hero) || ''))) return ''
-  return roster().some(x => x.n === n && x.h === h) ? h + '|' + n : ''
+  const h = p.hero, list = roster().filter(x => x.h === h), mine = (game && game.hero) || ''
+  if (!isHero(h) || !clean(p.name) || !list.length) return ''
+  if (list.length === 1) return h === mine ? '' : h
+  // The same hero twice in one match: tell those players apart by name.
+  const n = fold(p.name)
+  return n === fold(game && game.name) && h === mine ? '' : list.length > (h === mine ? 1 : 0) ? h + '|' + n : ''
+}
+// Deadlock shows Steam nicknames, so a different name is normal between friends. It is shown, not refused.
+const fold = s => clean(s).toUpperCase()
+function shownAs (p) {
+  if (p.test) return ''
+  const list = roster().filter(x => x.h === p.hero)
+  return !list.length || list.some(x => fold(x.n) === fold(p.name)) ? '' : list[0].n
 }
 
 // An icon that is known to be this player gives the exact volume. Until then, use the loudest icon on
@@ -181,7 +191,7 @@ function tell () {
   link.send({
     ver: VERSION, mic: micState, snd: !soundBlocked, muted: muted(), room: roomCode, cmd, talking,
     info: (room ? room.info() : 'not in a room').slice(0, 500), refused: room ? room.refused() : 0,
-    peers: peers().slice(0, 12).map(p => ({ n: p.name, i: p.icon, v: Math.round(p.vol * 100), t: !!p.talking, h: p.hero, s: p.side, m: p.muted }))
+    peers: peers().slice(0, 12).map(p => ({ n: p.name, i: p.icon, v: Math.round(p.vol * 100), t: !!p.talking, h: p.hero, s: p.side, m: p.muted, q: shownAs(p) }))
   })
 }
 // Mute and leave are shared: the page shows the change at once and the mod confirms it.
@@ -240,7 +250,7 @@ function card (id) {
   let c = cards.get(id)
   if (c) return c
   const el = node('li', 'card new'), pic = node('div', 'pic', el)
-  c = { el, initials: node('span', '', pic), img: node('img', '', pic), name: node('strong', '', el), hero: node('span', 'soft', el), state: node('span', 'state', el), btn: null }
+  c = { el, initials: node('span', '', pic), img: node('img', '', pic), name: node('strong', '', el), alias: node('span', 'alias', el), hero: node('span', 'soft', el), state: node('span', 'state', el), btn: null }
   c.img.alt = ''; c.img.hidden = true; c.img.referrerPolicy = 'no-referrer'
   c.img.onload = () => { c.img.hidden = false }; c.img.onerror = () => { c.img.hidden = true }
   if (id !== 'me') { c.btn = node('button', '', el); c.btn.onclick = () => { const p = room && room.peers.get(id); if (p) { p.muted = !p.muted; applyVolumes(); draw() } } }
@@ -264,6 +274,8 @@ function drawCards () {
     fill(me, (clean(game && game.name) || 'You') + ' (you)', game && game.hero, muted() ? 'Muted' : 'Mic live', 1)
     for (const p of peers()) {
       const c = card(p.id); live.add(p.id); (p.side === 'friend' ? groups.friend : groups.enemy).push(c)
+      const alias = shownAs(p)
+      c.alias.textContent = p.test ? '' : alias ? 'Shown as ' + alias + ' in your game' : '✓ Name confirmed'; c.alias.className = alias ? 'alias odd' : 'alias'
       fill(c, p.name + (p.test ? ' (test page)' : ''), p.hero, p.muted ? 'Muted by you' : p.vol > 0 ? 'Volume ' + Math.round(p.vol * 100) + '%' : 'Out of range', p.vol)
       c.btn.textContent = p.muted ? 'Unmute' : 'Mute'; c.btn.setAttribute('aria-label', c.btn.textContent + ' ' + p.name)
     }
@@ -282,7 +294,7 @@ function details () {
     'Me: ' + (g ? (g.name || 'no name') + ', hero ' + (g.hero || '?') : '-'),
     'Match: ' + (g ? roster().map(x => x.n + '/' + (x.h || '?') + '/' + (x.s || '?')).join(', ') || 'none' : '-'),
     'Score: ' + (g && g.score ? g.score.join('-') : 'none') + ', open voice: ' + !!(g && g.open) + ', ending: ' + (g && typeof g.end === 'number' ? g.end + ' s' : 'no'),
-    ...peers().map(p => '  ' + p.name + ': ' + (p.side || 'unknown') + ', icon ' + (p.icon || 'not matched') + ', volume ' + Math.round(p.vol * 100) + '%, ' + (angleOf(p) === null ? 'no direction' : angleOf(p) + ' degrees') + ', ' + (p.fast ? 'fast relay' : 'backup relay')),
+    ...peers().map(p => '  ' + p.name + (shownAs(p) ? ' (shown as ' + shownAs(p) + ')' : ' (name confirmed)') + ': ' + (p.side || 'unknown') + ', icon ' + (p.icon || 'not matched') + ', volume ' + Math.round(p.vol * 100) + '%, ' + (angleOf(p) === null ? 'no direction' : angleOf(p) + ' degrees') + ', ' + (p.fast ? 'fast relay' : 'backup relay')),
     'Icons: ' + ([...icons].map(([n, i]) => n + '/' + i.side + '/' + Math.round(i.vol * 100) + '%').join(', ') || 'none'), navigator.userAgent].join('\n')
 }
 function draw () {

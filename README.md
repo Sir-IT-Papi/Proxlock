@@ -26,15 +26,16 @@ After that it joins and leaves by itself. The same file works on Windows and on 
 ## How it works
 
 - `mod/` reads only what Deadlock's interface already shows you. It does not read game memory or inject code.
-- The room code is made from every player's name and hero.
-- Each player in the match has one seat, matched by name and hero. Others are refused.
+- The room code is made from the heroes on each team. Names can't be used, because Deadlock shows Steam nicknames.
+- Each hero in the match has one seat. Others are refused. The page shows whether a player's name matches the one in your game.
+- Details tests whether Steam account numbers are readable. They stay on your PC and are only shown as a count and a short check.
 - `src/` is the voice page. Players find each other through public MQTT relays, which also carry backup voice. When Open Relay's free TURN server is reachable, voice moves to it because it is faster.
 - Messages are signed, and voice can only be decoded by seat holders, who are always shown on the page.
 - Deadlock doesn't say whose icon is whose. Players share only their own speed, and `src/match.js` compares it with the icons you can see. Positions are never sent to other players.
 
 ## Known limits
 
-- There is no sign-in. Someone who knows every name and hero in a match could pretend to be a player who doesn't use ProxLock.
+- There is no sign-in. Someone who knows or guesses every hero in a match could pretend to be a player who doesn't use ProxLock.
 - The free relays can see your IP address, but other players can't. The relays are meant for light use and can be slow, limited or unavailable.
 - Valve has not published rules for interface mods. Use at your own risk.
 

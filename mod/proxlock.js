@@ -1,7 +1,7 @@
-// ProxLock 1.5. Reads only what Deadlock's own interface shows this player.
+// ProxLock 1.6. Reads only what Deadlock's own interface shows this player.
 (function () {
   "use strict";
-  var TAG = "[ProxLock] ", VERSION = "1.5";
+  var TAG = "[ProxLock] ", VERSION = "1.6";
   var SITE = "PROXLOCK_SITE_~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~".replace(/\s+$/, "");
   var ready = SITE.indexOf("PROXLOCK_SITE_") !== 0;
   var ctx = $.GetContextPanel(), hud = ctx, cache = {}, ui = {}, bridge = null;
@@ -119,6 +119,7 @@
   }
   // People mostly run where they look. So compare the cone with the running direction for each possible zero
   // point (up, right, down, left) and each turning direction, and use the one that clearly fits best.
+  var said = 0;
   var face = { stats: {}, first: {}, moved: {}, old: {}, raw: {} };
   function toFacing(raw, how) { return turn(raw * how.sign + how.zero); }
   function parseHow(t) { var m = /^([tg]):(-?1):(0|90|180|270)$/.exec(t || ""); return m ? { way: m[1], sign: Number(m[2]), zero: Number(m[3]) } : null; }
@@ -159,6 +160,22 @@
       if (c) { to[0] += c.x; to[1] += c.y; to[2]++; }
     });
     if (f[2] && e[2]) face.axis = angleOf(e[0] / e[2] - f[0] / f[2], e[1] / e[2] - f[1] / f[2]);
+  }
+  // Everything about the cone that could explain why it can't be read. Only used in Details.
+  function coneText(m) {
+    var map = game("hud_minimap");
+    if (!map) return "no minimap";
+    var cones = byClass(map, "client_cone_fov"), all = byClass(hud, "client_cone_fov").length, out = ["found " + cones.length + " on the map, " + all + " in total"];
+    cones.slice(0, 4).forEach(function (p) {
+      var c = centre(p, map), t = "";
+      try { t = String(p.style.transform || "-") + "/" + String(p.style.preTransformRotate2d || "-") + "/" + String(p.style.position || "-"); } catch (e) { t = String(e); }
+      var img = p.FindChildTraverse("MainImage"), it = "-";
+      try { it = ok(img) ? String(img.style.transform || "-") : "no image"; } catch (e) {}
+      out.push("{" + ["player", "active", "friend", "enemy", "localplayer"].filter(function (x) { return has(p, x); }).join("+") + " at " + (c ? (c.x * 100).toFixed(1) + "," + (c.y * 100).toFixed(1) : "?") + " size " + Math.round(Number(p.actuallayoutwidth)) + " turn " + t + " image " + it + "}");
+    });
+    var a = face.a && where(face.a), b = face.b && where(face.b);
+    out.push("markers " + (a && b ? Math.round(a.x - b.x) + "," + Math.round(a.y - b.y) : "none"));
+    return out.join(" ").slice(0, 700);
   }
   function facingText(m) {
     var raw = Object.keys(face.raw).map(function (k) { return k + Math.round(face.raw[k]) + (face.moved[k] ? "" : " (not turning yet)"); }).join(", ") || "cone not readable";
@@ -254,7 +271,7 @@
         if (!n || n === "#" || n === "...") return;
         try { h = prop(p.FindChildTraverse("HeroBadge"), "heroid"); } catch (e) {}
         if (!/^[1-9]\d*$/.test(h)) h = "";
-        out.list.push({ n: n, h: h, s: id });
+        out.list.push({ n: n, h: h, s: id, k: id });
         if (h) heroNames[h] = text(byClass(p, "HeroName")[0]);
         if (["IsLocalPlayer", "LocalPlayer", "localPlayer", "is_local_player", "isLocalPlayer", "local_player", "localplayer"].some(function (c) { return has(p, c); })) {
           out.me = n; out.hero = h; mine = id;
@@ -265,8 +282,14 @@
     out.list.forEach(function (x) { x.s = !mine ? "" : x.s === mine ? "friend" : "enemy"; if (x.h) out.heroes[x.h] = x.s; });
     return out;
   }
-  // Room = every player name with their hero. Same match, same code, no typing.
+  // Room = the heroes on each team. Names can't be used: Deadlock shows a Steam nickname instead of the real name,
+  // so two PCs can see different names in the same match.
   // The list must stay unchanged for 5 seconds first, so nobody joins while players are still loading.
+  function lineup(list) {
+    return ["TeamFriendly", "TeamEnemy"].map(function (k) {
+      return list.filter(function (x) { return x.k === k; }).map(function (x) { return x.h || "?"; }).sort().join(",");
+    }).sort().join("|");
+  }
   function updateRoom(list) {
     if (list.length < 2) {
       // The top bar can blink for a moment. A real exit from the match is handled by the Hideout check.
@@ -275,15 +298,50 @@
       return room.code;
     }
     room.gone = 0;
-    var key = "proxlock|3|" + list.map(function (x) { return x.n.normalize("NFC") + "|" + x.h; }).sort().join("\n");
+    var key = "proxlock|6|" + lineup(list), wait = key.indexOf("?") < 0 ? 5000 : 15000; // longer while a hero is unknown
     if (key !== room.key) { room.key = key; room.at = now(); room.next = true; }
-    if (room.next && now() - room.at >= 5000) {
+    if (room.next && now() - room.at >= wait) {
       var h = sha256(key).toUpperCase();
       room.code = h.slice(0, 4) + "-" + h.slice(4, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16);
       room.next = false; log("room ready: " + room.code);
     }
     return room.code;
   }
+  // ---- test: can the mod read Steam account numbers? They are only counted and turned into a short check. ----
+  // The game's own player summary lists every account. It is made hidden, read, and deleted again.
+  var acc = { key: "", list: [], names: 0, tries: 0, at: 0, panel: null, note: "" };
+  function readAccounts(list, key) {
+    if (key !== acc.key) { dropAccounts(); acc.key = key; acc.list = []; acc.names = 0; acc.tries = 0; acc.at = 0; }
+    if (!key || !list.length) return;
+    if (ok(acc.panel)) {
+      var found = {}, rows = 0;
+      ["Team1Players", "Team2Players"].forEach(function (id) {
+        kids(acc.panel.FindChildTraverse(id)).forEach(function (row) {
+          var u = null, a = "";
+          rows++;
+          try { u = row.FindChildTraverse("UserName"); a = u ? prop(u, "accountid") : ""; } catch (e) { acc.note = String(e); }
+          if (/^[1-9]\d{0,9}$/.test(a)) found[a] = 1;
+        });
+      });
+      acc.names = Math.max(acc.names, rows);
+      if (Object.keys(found).length > acc.list.length) acc.list = Object.keys(found).sort();
+      if (now() - acc.at > 4000 || acc.list.length >= list.length) dropAccounts();
+    } else if (acc.list.length < list.length && acc.tries < 10 && now() - acc.at > 8000) {
+      acc.tries++; acc.at = now();
+      try {
+        acc.panel = $.CreatePanel("CitadelHudRankedPlayerSummary", hud, "ProxLockAccounts");
+        acc.panel.visible = false; acc.panel.hittest = false;
+        var scene = acc.panel.FindChildTraverse("HeroScenePanelBacker");
+        if (ok(scene)) scene.DeleteAsync(0);
+      } catch (e) { acc.panel = null; acc.tries = 99; acc.note = String(e); }
+    }
+  }
+  function dropAccounts() { if (ok(acc.panel)) acc.panel.DeleteAsync(0); acc.panel = null; }
+  function accountText(total) {
+    if (!acc.key) return "waiting for a match";
+    return acc.list.length + " of " + total + " readable, rows " + acc.names + ", check " + (acc.list.length ? sha256("proxlock-accounts|" + acc.list.join("|")).slice(0, 4).toUpperCase() : "none") + ", tries " + acc.tries + (acc.note ? ", " + acc.note.slice(0, 60) : "");
+  }
+
   // Street Brawl is first to 3. The dots at the top get a class such as "leftscore2" on a panel above them.
   function readScore() {
     var dots = game("StretBrawlContainer"), out = [0, 0], brawl = false;
@@ -468,7 +526,7 @@
     button(d, "ProxMore", "Range +", change(function () { set.range = Math.min(100, set.range + (set.range >= 20 ? 5 : 1)); }));
     ui.range = label(d, { color: c.text, fontSize: "15px", marginTop: "5px" });
     ui.height = button(e2, "ProxHeight", "", change(function () { set.height = !set.height; }));
-    button(e2, "ProxDetails", "Details", function () { details = !details; });
+    button(e2, "ProxDetails", "Details", function () { details = !details; said = 0; tick2(); });
     ui.copy = button(e2, "ProxCopy", "Copy details", copyDetails);
     button(f, "ProxReset", "Reset position", resetPosition);
     button(f, "ProxRelearn", "Relearn facing", change(function () { set.face = ""; face.stats = {}; }));
@@ -500,14 +558,14 @@
     if (t && t.room) {
       list.push({ n: (who.me || "You") + " (you)", h: who.hero, s: "friend", v: set.muted ? 0 : 100, t: t.talking, note: set.muted ? "Muted" : "Mic live" });
       t.peers.slice(0, 11).sort(function (a, b) { return (a.s === "friend" ? 0 : 1) - (b.s === "friend" ? 0 : 1); }).forEach(function (p) {
-        list.push({ n: p.n || "Player", h: p.h, s: p.s, v: p.v, t: p.t, note: p.m ? "Muted by you" : p.v > 0 ? p.v + "%" : "Out of range" });
+        list.push({ n: p.n || "Player", h: p.h, s: p.s, alias: p.q, v: p.v, t: p.t, note: p.m ? "Muted by you" : p.v > 0 ? p.v + "%" : "Out of range" });
       });
     }
     list.forEach(function (p, i) {
       var o = personRow(i), side = p.s === "friend" ? c.go : p.s === "enemy" ? c.enemy : c.soft;
       o.el.visible = true;
       put(o, "kName", p.n, function (v) { o.name.text = v; });
-      put(o, "kSub", (heroNames[p.h] || (p.h ? "Hero " + p.h : "")) + "|" + side, function (v) { o.sub.text = v.split("|")[0]; o.sub.style.color = side; });
+      put(o, "kSub", ((heroNames[p.h] || (p.h ? "Hero " + p.h : "")) + (p.alias ? ", shown as " + p.alias : "")).replace(/\|/g, "/") + "|" + side, function (v) { o.sub.text = v.split("|")[0]; o.sub.style.color = side; });
       put(o, "kNote", p.note, function (v) { o.vol.text = v; });
       put(o, "kVol", p.v, function (v) { o.fill.style.width = v + "%"; });
       put(o, "kTalk", !!p.t, function (v) { o.frame.style.border = "3px solid " + (v ? c.go : c.line); o.frame.style.boxShadow = v ? c.go + " 0px 0px 10px 2px" : "none"; });
@@ -555,6 +613,7 @@
     var score = away ? null : readScore(), left = away ? null : countdown(score, over);
     // Once the match is over the room can't change any more. It only runs out.
     var code = left !== null ? room.code : updateRoom(who.list);
+    readAccounts(who.list, code && left === null ? room.key : "");
     runCommand();
     if (leftKey && leftKey !== room.code) leftKey = "";
     var m = code && left === null ? readMap() : null;
@@ -593,7 +652,7 @@
     ui.devButton.text = dev ? "Hide dev tools" : "Dev";
     ui.dev.visible = dev;
     ui.auto.text = "Auto-open: " + (set.auto ? "on" : "off");
-    if (details) ui.details.text = report();
+    if (details && now() - said > 500) { said = now(); ui.details.text = report(); }
     if (now() - lastLog > 10000 && code) { lastLog = now(); log(report().replace(/\n/g, " | ")); }
   }
   function levelName(n) { return n > 0 ? "high" : n < 0 ? "low" : "level"; }
@@ -604,6 +663,8 @@
       "Players: " + who.list.map(function (x) { return x.n + "/" + (x.h || "?") + "/" + (x.s || "?"); }).join(", "),
       "Me: " + (who.me || "name not found") + "   hero " + (who.hero || "?") + "   " + (m && m.me ? (m.me.x * 100).toFixed(1) + ", " + (m.me.y * 100).toFixed(1) : "no position") + "   range " + set.range + "%, height " + (set.height ? "on" : "off") + (m && m.me ? ", I am " + levelName(m.level) : ""),
       "Facing: " + facingText(m),
+      "Cone: " + coneText(m),
+      "Steam accounts: " + accountText(who.list.length),
       "Voice: " + (t && t.info || "none") + (t && t.refused ? "   refused " + t.refused : "")];
     if (m && m.me) m.others.slice().sort(function (a, b) { return a.dist - b.dist; }).slice(0, 7).forEach(function (o) {
       var owner = t && t.room ? t.peers.filter(function (p) { return p.i === o.n; })[0] : null;

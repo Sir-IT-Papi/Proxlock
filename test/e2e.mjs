@@ -42,16 +42,16 @@ async function player (name, team) {
   const cone = new P('Panel', '', map); cone.cl.add('client_cone_fov'); cone.cl.add('player'); cone.actuallayoutwidth = cone.actuallayoutheight = 234
   w.face = a => { cone.style.transform = `translate3d(0px,0px,0px) rotateZ( ${(-a + 90).toFixed(1)}deg )`; cone.actualxoffset = w.icons[name].actualxoffset - 107; cone.actualyoffset = w.icons[name].actualyoffset - 107 }; w.face(0)
   for (const [t, x, y] of [['friend', .5, .85], ['enemy', .5, .15]]) { const b = new P('Panel', '', map); ['map_button', 'boss', 'active', t].forEach(c => b.cl.add(c)); b.actuallayoutwidth = b.actuallayoutheight = 20; b.actualxoffset = x * 360 - 10; b.actualyoffset = y * 360 - 10 }
-  const tb = w.top = new P('Panel', 'TopBar', hud); [['TeamFriendly', ['Amy', 'Zed']], ['TeamEnemy', ['Bob', 'Cat']]].forEach(([t, l]) => { const c = new P('Panel', 'PlayersContainer', new P('Panel', t, tb)); l.forEach(n => { const p = new P('Panel', '', c); if (n === name) p.cl.add('IsLocalPlayer'); new P('B', 'HeroBadge', p).heroid = HERO[n]; const x = new P('Label', '', p); x.cl.add('PlayerName'); x.text = n; const hn = new P('Label', '', p); hn.cl.add('HeroName'); hn.text = 'H-' + n }) })
+  const tb = w.top = new P('Panel', 'TopBar', hud); [['TeamFriendly', ['Amy', 'Zed']], ['TeamEnemy', ['Bob', 'Cat']]].forEach(([t, l]) => { const c = new P('Panel', 'PlayersContainer', new P('Panel', t, tb)); l.forEach(n => { const p = new P('Panel', '', c); if (n === name) p.cl.add('IsLocalPlayer'); new P('B', 'HeroBadge', p).heroid = HERO[n]; const x = new P('Label', '', p); x.cl.add('PlayerName'); x.text = name === 'Amy' && n === 'Bob' ? 'Bobby' : name === 'Bob' && n === 'Amy' ? 'AMY' : n; const hn = new P('Label', '', p); hn.cl.add('HeroName'); hn.text = 'H-' + n }) })
   new P('Panel', 'StretBrawlContainer', tb); tb.cl.add('gamemode_streetbrawl')
   w.move = (n, x, y) => { w.icons[n].actualxoffset = x * 360 - 10; w.icons[n].actualyoffset = y * 360 - 10 }
   hud.cl.add('InHideout')
   const bridge = await ctx.newPage()
   const dl = await ctx.newPage(); await dl.goto('http://localhost:8080/pc/index.html' + Q); const [d] = await Promise.all([dl.waitForEvent('download'), dl.click('#download')]); const vpk = fs.readFileSync(await d.path()); await dl.close()
-  const a = vpk.indexOf('// ProxLock 1.5'), src = vpk.subarray(a, vpk.indexOf('})();\n', a) + 6).toString()
+  const a = vpk.indexOf('// ProxLock 1.6'), src = vpk.subarray(a, vpk.indexOf('})();\n', a) + 6).toString()
   class GameDate extends Date { static now () { return Date.now() + skew } }
   const $ = { GetContextPanel: () => root, Msg: m => w.logs.push(m), Schedule: (t, f) => setTimeout(f, t * 1000),
-    CreatePanel: (t, p, i) => { const n = new P(t, i, p); n.GetPositionWithinWindow = () => n.at || { x: 0, y: 0 }; n.SetDraggable = () => {}; if (t === 'CitadelHeroImage') n.SetHeroID = h => { n.hero = h }; n.SetFocus = n.SelectAll = () => {}; if (t === 'CitadelHTMLPanel') n.SetURL = u => { bridge.evaluate(x => { location.hash = x }, u.split('#')[1] || '').catch(() => {}); if (!u.includes('#')) bridge.goto(u + Q.replace('?', '&')) }; return n },
+    CreatePanel: (t, p, i) => { const n = new P(t, i, p); n.GetPositionWithinWindow = () => n.at || { x: 0, y: 0 }; n.SetDraggable = () => {}; if (t === 'CitadelHudRankedPlayerSummary') { w.made = (w.made || 0) + 1; new P('S', 'HeroScenePanelBacker', n); for (const [k, ids] of [['Team1Players', [111, 222]], ['Team2Players', [333, 444]]]) { const b = new P('Panel', k, n); for (const a of name === 'Bob' ? ids.slice().reverse() : ids) new P('CitadelUserName', 'UserName', new P('Panel', '', b)).accountid = a } } if (t === 'CitadelHeroImage') n.SetHeroID = h => { n.hero = h }; n.SetFocus = n.SelectAll = () => {}; if (t === 'CitadelHTMLPanel') n.SetURL = u => { bridge.evaluate(x => { location.hash = x }, u.split('#')[1] || '').catch(() => {}); if (!u.includes('#')) bridge.goto(u + Q.replace('?', '&')) }; return n },
     RegisterEventHandler: (e, p, f) => { if (e === 'HTMLTitle') setInterval(async () => { try { f(p, await bridge.title()) } catch (x) {} }, 150); else w.events[e] = f },
     DispatchEvent: (e, u) => { if (e === 'CopyStringToClipboard') throw new Error('Invalid number of arguments'); if (e === 'TextEntryCopyToClipboard') { w.copied = u.text; return true } w.opens++; w.opened = u; (async () => { const p = await ctx.newPage(); w.voice = p; p.on('pageerror', x => w.logs.push('voice error ' + x)); p.on('console', m => { if (/Content Security|Refused/.test(m.text())) w.logs.push('error csp ' + m.text()) }); const [b, h] = u.split('#'); await p.goto(b + Q + '#' + h) })() } }
   w.esc.GetPositionWithinWindow = hud.GetPositionWithinWindow = () => ({ x: 0, y: 0 })
@@ -70,7 +70,7 @@ async function player (name, team) {
   return w
 }
 const A = await player('Amy', 0), B = await player('Bob', 1), all = [A, B], on = c => all.forEach(w => w.hud.cl.add(c)), no = c => all.forEach(w => w.hud.cl.delete(c))
-for (const w of all) check(w.name + ' mod starts', await until(() => /1\.5: Voice page is not open/.test(w.pill())), w.pill())
+for (const w of all) check(w.name + ' mod starts', await until(() => /1\.6: Voice page is not open/.test(w.pill())), w.pill())
 
 // ---- linking ----
 for (const w of all) { w.menu(1); await sleep(400); w.click('ProxOpen') }
@@ -86,13 +86,14 @@ setInterval(() => { const t = Date.now() / 1000; Object.entries(pos).forEach(([n
 no('InHideout'); const t0 = Date.now()
 for (const w of all) check(w.name + ' joins by itself', await until(() => /1 in proximity room, mic live/.test(w.pill())), ((Date.now() - t0) / 1000).toFixed(1) + ' s')
 check(FAST ? 'fast relay' : 'backup relay', await until(async () => { await A.voice.evaluate(() => { document.getElementById('more').open = true }); await sleep(1200); return (await A.voice.textContent('#details')).includes(FAST ? 'Bob: fast relay' : 'Bob: backup relay') }))
+check('nickname is shown, not refused', await until(async () => /Shown as Bobby in your game/.test(await A.voice.innerText('#enemy')))); check('capitals do not matter', await until(async () => /Name confirmed/.test(await B.voice.innerText('#enemy'))))
 check('close = full volume', await until(async () => (await A.vol())[0] === 1)); await sleep(1200)
 { const l = [await A.loud(), await B.loud()]; check('real sound on both PCs', l[0] > .01 && l[1] > .01, l.join(' ')) }
 if (FAST) { const c = await A.voice.evaluate(() => window.__p.flatMap(p => p.remoteDescription?.sdp.match(/a=candidate:.*/g) || [])); check('only relay addresses are shared', c.length > 0 && c.every(x => / typ relay raddr 0\.0\.0\.0 rport 0/.test(x))) }
 check('portraits load', await until(() => A.voice.evaluate(() => [...document.querySelectorAll('.card img')].filter(i => !i.hidden).length === 2)))
 check('talking ring lights up', await until(() => A.voice.evaluate(() => !!document.querySelector('#enemy .talk'))) && await until(() => A.voice.evaluate(() => !!document.querySelector('#friend .talk'))))
 await A.voice.evaluate(() => { document.getElementById('more').open = false }); await A.voice.screenshot({ path: '/tmp/match.png' })
-check('voice matched to the right icon', await until(async () => /Bob: enemy, icon [1-9]/.test(await A.voice.evaluate(async () => { document.getElementById('more').open = true; await new Promise(r => (window.__T || setTimeout)(r, 1200)); return document.getElementById('details').textContent })), 40000))
+check('voice matched to the right icon', await until(async () => /Bob \(shown as Bobby\): enemy, icon [1-9]/.test(await A.voice.evaluate(async () => { document.getElementById('more').open = true; await new Promise(r => (window.__T || setTimeout)(r, 1200)); return document.getElementById('details').textContent })), 40000))
 pos.Bob = [.95, .5]; pos.Cat = [.5, .52]; check('another enemy nearby does not carry the voice', await until(async () => (await A.vol())[0] === 0)); pos.Cat = [.1, .1]; await sleep(1000)
 { const l = await A.loud(); check('far = no sound at all', l < .001, l) }
 check('no ring for an enemy out of range', !(await A.voice.evaluate(() => !!document.querySelector('#enemy .talk'))))
@@ -105,7 +106,8 @@ pos.Bob = [.51, .5]; await until(async () => (await A.vol())[0] === 1); A.icons.
 // ---- 3D voice ----
 check('3D voice waits until it knows the angle', /3D voice: on, learning/.test(A.box())); { const e = await A.ears(); check('same in both ears until then', Math.abs(e.l / e.r - 1) < .05, [e.l, e.r].join(' ')) }
 { const t = Date.now(); while (Date.now() - t < 20000 && !/3D voice: on(?!,)/.test(A.box())) { const a = (Date.now() - t) / 9000 * 2 * Math.PI; pos.Amy = [.5 + .03 * Math.cos(a), .5 + .03 * Math.sin(a)]; A.move('Amy', ...pos.Amy); A.face((a * 180 / Math.PI + 180 + 25 * Math.sin(a * 5)) % 360); await sleep(50) } check('learns the angle by running around', /3D voice: on(?!,)/.test(A.box()), ((Date.now() - t) / 1000).toFixed(1) + ' s') }
-pos.Amy = [.5, .5]; pos.Bob = [.525, .5]; A.click('ProxDetails')
+pos.Amy = [.5, .5]; pos.Bob = [.525, .5]; A.click('ProxDetails'); B.click('ProxDetails'); await sleep(700)
+{ const f = w => (w.box().match(/Steam accounts: (.*), tries/) || [])[1]; check('account check is the same on both PCs', /^4 of 4 readable, rows 4, check [0-9A-F]{4}$/.test(f(A)) && f(A) === f(B), f(A)); check('account numbers are never shown', !/\b(111|222|333|444)\b/.test(A.box()) && !A.id('ProxLockAccounts')) } check('cone details', /Cone: found 1 on the map, 1 in total \{player at [\d.]+,[\d.]+ size 234 turn translate3d/.test(A.box()), (A.box().match(/Cone: .*/) || [])[0]); B.click('ProxDetails')
 const side = async (a, name, good) => { A.face(a); await sleep(1500); const e = await A.ears(), t = A.box(); check(name, good(e), 'left ' + e.l.toFixed(1) + ' right ' + e.r.toFixed(1)); return t }
 check('facing in words', /Facing: enemy side/.test(await side(0, 'Bob is east, I look at the enemy side: right ear', e => e.r > e.l * 1.5)))
 check('facing in words, turned round', /Facing: your side.*on your left/s.test(await side(180, 'I turn round: left ear', e => e.l > e.r * 1.5)))
@@ -121,8 +123,8 @@ B.click('ProxLeave'); check('leave in game: mic off, gone for others', await unt
 await B.voice.click('#leave'); check('rejoin on the page', await until(async () => (await A.vol()).length === 1) && await until(() => /1 in proximity/.test(B.box())))
 { const box = B.id('ProxLock'), info = {}; box.at = { x: 1400, y: 300 }; check('drag starts', B.events.DragStart(null, info)); const px = info.displayPanel; await sleep(60); px.at = { x: 1500, y: 310 }; await sleep(80); px.at = { x: 900, y: 510 }; await sleep(80); B.events.DragEnd(); check('window follows the mouse', box.style.position === '800px 500px 0px', box.style.position) }
 B.click('ProxSettings'); check('settings open', B.id('ProxSettingsBox').visible); B.click('ProxTheme'); B.click('ProxTheme'); await sleep(500); check('theme changes in game', /Theme: Brass/.test(B.box()) && B.id('ProxLock').style.backgroundColor === '#1d150eee'); check('theme changes on the page', await until(() => B.voice.evaluate(() => document.documentElement.dataset.theme === 'brass'))); await B.voice.screenshot({ path: '/tmp/brass.png' }); check('window keeps its place after a theme change', B.id('ProxLock').style.position === '800px 500px 0px')
-B.click('ProxCopy'); check('copy details in game', /Room: [0-9A-F-]{19}.*Amy\/84/.test(B.copied), B.copied.slice(0, 90)); await A.voice.click('#copy'); check('copy details on the page', /Match: .*Bob\/13\/enemy/.test(await A.voice.evaluate(() => navigator.clipboard.readText()))); B.menu(0)
-A.hud.cl.add('gScoreboardOpen'); await sleep(500); check('Tab shows who has it', A.id('ProxLock').visible && !A.id('ProxMenu').visible && /Bob \| H-Bob \| 100%/.test(A.box()), A.box())
+B.click('ProxCopy'); check('copy details in game', /Room: [0-9A-F-]{19}.*AMY\/84/.test(B.copied), B.copied.slice(0, 90)); await A.voice.click('#copy'); check('copy details on the page', /Match: .*Bobby\/13\/enemy/.test(await A.voice.evaluate(() => navigator.clipboard.readText()))); B.menu(0)
+A.hud.cl.add('gScoreboardOpen'); await sleep(500); check('Tab shows who has it', A.id('ProxLock').visible && !A.id('ProxMenu').visible && /Bob \| H-Bob, shown as Bobby \| 100%/.test(A.box()), A.box())
 const heroes = () => A.id('ProxPeople').all().filter(x => x.paneltype === 'CitadelHeroImage' && x.par.par.visible).map(x => x.hero).join(); check('Tab panel shows portraits', heroes() === '84,13', heroes())
 check('portrait glows in game while talking', await until(() => A.id('ProxPerson1').c[0].style.boxShadow !== 'none' && /#8ff0c0/.test(A.id('ProxPerson1').c[0].style.border), 8000)); A.hud.cl.delete('gScoreboardOpen')
 
@@ -135,6 +137,6 @@ for (const w of all) check(w.name + ': mic off and room closed', await until(asy
 check('no live voice connections', await A.voice.evaluate(() => window.__p.every(p => p.connectionState === 'closed'))); await sleep(7000); check('stays closed on the results screen', !(await A.micOn()) && !(await B.micOn()))
 on('InHideout'); all.forEach(w => { w.top.cl.delete('leftscore3'); w.top.cl.delete('rightscore1') }); await sleep(1500); no('InHideout'); check('next match joins again', await until(() => /1 in proximity room/.test(A.pill())))
 on('InHideout'); const t4 = Date.now(); check('leaving early cuts voice at once', await until(async () => !(await A.micOn()), 4000), ((Date.now() - t4) / 1000).toFixed(1) + ' s')
-check('version on page and in game', (await A.voice.textContent('#version')) === 'Version 1.5' && /1\.5/.test(A.pill()))
+check('version on page and in game', (await A.voice.textContent('#version')) === 'Version 1.6' && /1\.6/.test(A.pill()))
 const errs = all.flatMap(w => w.logs.filter(x => /error|failed|can't/.test(x))); check('no errors', !errs.length, JSON.stringify(errs).slice(0, 600))
 console.log(fail.length ? 'FAILED: ' + fail : 'ALL PASSED'); process.exit(0)
