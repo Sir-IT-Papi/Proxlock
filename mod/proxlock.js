@@ -1,14 +1,22 @@
-// ProxLock 1.3. Reads only what Deadlock's own interface shows this player.
+// ProxLock 1.4. Reads only what Deadlock's own interface shows this player.
 (function () {
   "use strict";
-  var TAG = "[ProxLock] ", VERSION = "1.3";
+  var TAG = "[ProxLock] ", VERSION = "1.4";
   var SITE = "PROXLOCK_SITE_~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~".replace(/\s+$/, "");
   var ready = SITE.indexOf("PROXLOCK_SITE_") !== 0;
   var ctx = $.GetContextPanel(), hud = ctx, cache = {}, ui = {}, bridge = null;
-  var set = { range: 10, muted: false, team: true, auto: true, x: -1, y: -1 }, dirty = false, loaded = false;
+  var set = { range: 10, muted: false, team: true, auto: true, height: true, theme: "proxlock", x: -1, y: -1 }, dirty = false, loaded = false;
   var page = null, pageAt = 0, lastTitle = "", sentHash = "", sentAt = 0, startedAt = Date.now(), autoTried = false;
   var room = { key: "", at: 0, code: "", gone: 0 }, end = { at: 0, off: 0 }, leftKey = "", ack = "";
-  var last = {}, drag = null, details = false, errors = 0, lastLog = 0;
+  // Same names and colors as the themes in docs/index.html.
+  var THEMES = {
+    proxlock: { name: "ProxLock", bg: "#101614ee", bar: "#ffffff0a", btn: "#3a4a44", line: "#33443d", text: "#ffffff", soft: "#b8c7c0", go: "#8ff0c0", enemy: "#ff9d7a", warn: "#ffd75e", bad: "#ff8a80" },
+    midnight: { name: "Midnight", bg: "#0e1424ee", bar: "#ffffff0a", btn: "#2c3a5c", line: "#33436a", text: "#f2f5ff", soft: "#b4bfd9", go: "#8ab8ff", enemy: "#ff9aa8", warn: "#ffd98a", bad: "#ff8f8f" },
+    brass: { name: "Brass", bg: "#1d150eee", bar: "#ffffff0a", btn: "#4d3a22", line: "#5a4529", text: "#fbf1dd", soft: "#cdbb9b", go: "#e9b95c", enemy: "#f08a6c", warn: "#ffe08a", bad: "#ff8a70" },
+    contrast: { name: "High contrast", bg: "#000000ff", bar: "#222222ff", btn: "#333333", line: "#777777", text: "#ffffff", soft: "#e6e6e6", go: "#00ff9c", enemy: "#ffb000", warn: "#ffff00", bad: "#ff8080" }
+  };
+  function T() { return THEMES[set.theme] || THEMES.proxlock; }
+  var settings = false, rows = [], last = {}, drag = null, details = false, errors = 0, lastLog = 0;
 
   function ok(p) { try { return !!p && (typeof p.IsValid !== "function" || p.IsValid()); } catch (e) { return false; } }
   function has(p, c) { try { return ok(p) && p.BHasClass(c); } catch (e) { return false; } }
@@ -52,9 +60,10 @@
     return isFinite(x) && isFinite(y) && w > 0 && h > 0 ? { x: x, y: y } : null;
   }
 
-  // Full volume in the inner quarter of the range, then a squared fade to silence at the edge.
+  // Full volume in the inner 40% of the range, because players side by side still measure about 3% apart.
+  // Then a squared fade to silence at the edge.
   function volume(dist, range) {
-    var full = range * 0.25;
+    var full = range * 0.4;
     if (dist >= range) return 0;
     if (dist <= full) return 1;
     var v = (range - dist) / (range - full);
@@ -74,6 +83,9 @@
     });
   }
 
+  // The minimap marks icons that are on higher or lower ground. It gives no exact height.
+  function level(icon) { return has(icon, "arrowUp") ? 1 : has(icon, "arrowDown") || has(icon, "arrowLow") ? -1 : 0; }
+
   // The game doesn't say which player an icon belongs to. So each icon gets a number here, and the voice page
   // works out who it is from the team and from how fast it moves. No positions are ever sent to other players.
   var icons = [], nextIcon = 1;
@@ -91,16 +103,17 @@
       while (o.track.length > 2 && t - o.track[1].t >= 1000) o.track.shift();
       var a = o.track[0], dt = (t - a.t) / 1000;
       o.speed = dt >= 0.7 ? Math.sqrt(Math.pow(pos.x - a.x, 2) + Math.pow(pos.y - a.y, 2)) * 100 / dt : null;
-      if (local) { out.me = pos; out.mySpeed = o.speed; return; }
+      if (local) { out.me = pos; out.level = level(panel); out.mySpeed = o.speed; return; }
       o.pos = pos;
       o.team = has(panel, "enemy") ? "enemy" : has(panel, "friend") ? "friend" : "";
+      o.level = level(panel);
       out.others.push(o);
     });
     icons = live;
     if (out.me) out.others.forEach(function (o) {
       var dx = o.pos.x - out.me.x, dy = o.pos.y - out.me.y;
       o.dist = Math.sqrt(dx * dx + dy * dy) * 100;
-      o.vol = o.team === "friend" && !set.team ? 0 : volume(o.dist, set.range);
+      o.vol = o.team === "friend" && !set.team ? 0 : volume(o.dist, set.range) * (set.height && o.level !== out.level ? 0.5 : 1);
     });
     return out;
   }
@@ -141,6 +154,7 @@
     }
     return H.map(function (x) { return ("0000000" + (x >>> 0).toString(16)).slice(-8); }).join("");
   }
+  var heroNames = {};
   function readPlayers() {
     var bar = game("TopBar"), out = { list: [], me: "", hero: "", heroes: {} }, mine = "";
     ["TeamFriendly", "TeamEnemy"].forEach(function (id) {
@@ -152,6 +166,7 @@
         try { h = prop(p.FindChildTraverse("HeroBadge"), "heroid"); } catch (e) {}
         if (!/^[1-9]\d*$/.test(h)) h = "";
         out.list.push({ n: n, h: h, s: id });
+        if (h) heroNames[h] = text(byClass(p, "HeroName")[0]);
         if (["IsLocalPlayer", "LocalPlayer", "localPlayer", "is_local_player", "isLocalPlayer", "local_player", "localplayer"].some(function (c) { return has(p, c); })) {
           out.me = n; out.hero = h; mine = id;
         }
@@ -222,7 +237,9 @@
     if (!loaded) {
       loaded = true;
       var saved = page.settings || {};
-      ["range", "muted", "team", "auto", "x", "y"].forEach(function (k) { if (typeof saved[k] === typeof set[k]) set[k] = saved[k]; });
+      ["range", "muted", "team", "auto", "height", "theme", "x", "y"].forEach(function (k) { if (typeof saved[k] === typeof set[k]) set[k] = saved[k]; });
+      if (!THEMES[set.theme]) set.theme = "proxlock";
+      restyle();
       set.range = Math.max(3, Math.min(100, Math.round(set.range)));
     }
   }
@@ -258,8 +275,8 @@
     return p;
   }
   function button(parent, id, label, fn) {
-    var b = make("Button", parent, id, { padding: "5px 10px", marginRight: "6px", backgroundColor: "#3a4a44" });
-    var l = make("Label", b, "", { color: "#ffffff", fontSize: "15px" });
+    var b = make("Button", parent, id, { padding: "5px 10px", marginRight: "6px", backgroundColor: T().btn });
+    var l = make("Label", b, "", { color: T().text, fontSize: "15px" });
     l.text = label;
     b.SetPanelEvent("onactivate", fn);
     return l;
@@ -305,10 +322,10 @@
       p.style.horizontalAlign = "left"; p.style.verticalAlign = "top"; p.style.marginRight = "0px"; p.style.marginTop = "0px"; p.style.position = spot;
     });
   }
-  function resetPosition() {
-    set.x = set.y = -1; dirty = true;
-    [ui.box, ui.pill].forEach(function (p) { if (ok(p)) p.DeleteAsync(0); });
-  }
+  function resetPosition() { set.x = set.y = -1; dirty = true; restyle(); }
+  // Builds the window again on the next tick, with the current theme.
+  function restyle() { [ui.box, ui.pill].forEach(function (p) { if (ok(p)) p.DeleteAsync(0); }); ui.box = ui.pill = null; }
+  function nextTheme() { var k = Object.keys(THEMES); set.theme = k[(k.indexOf(set.theme) + 1) % k.length]; restyle(); }
   // This menu can refuse the direct copy command, so copy through a text box as well.
   function copyDetails() {
     var t = report(), done = false;
@@ -322,41 +339,87 @@
     log(t);
     $.Schedule(2.5, function () { if (ok(ui.copy)) ui.copy.text = "Copy details"; });
   }
-  function change(fn) { return function () { fn(); dirty = true; tick2(); }; }
+  function change(fn) { return function () { fn(); dirty = true; tick2(); }; } // tick2 also rebuilds the window if needed
   function label(parent, style) { style.whiteSpace = "normal"; return make("Label", parent, "", style); }
+  function row(parent, id) { return make("Panel", parent, id || "", { flowChildren: "right", marginBottom: "6px" }); }
   function build(parent) {
-    ui.box = make("Panel", parent, "ProxLock", { flowChildren: "down", width: "430px", padding: "12px", backgroundColor: "#101614ee", horizontalAlign: "right", verticalAlign: "center", marginRight: "24px", zIndex: "900" });
-    ui.bar = make("Panel", ui.box, "ProxDrag", { flowChildren: "right", width: "100%", backgroundColor: "#ffffff0a", padding: "2px 6px" });
+    var c = T();
+    rows = [];
+    ui.box = make("Panel", parent, "ProxLock", { flowChildren: "down", width: "430px", padding: "12px", backgroundColor: c.bg, border: "1px solid " + c.line, borderRadius: "6px", horizontalAlign: "right", verticalAlign: "center", marginRight: "24px", zIndex: "900" });
+    ui.bar = make("Panel", ui.box, "ProxDrag", { flowChildren: "right", width: "100%", backgroundColor: c.bar, padding: "2px 6px" });
     ui.bar.hittest = true;
-    label(ui.bar, { color: "#8ff0c0", fontSize: "20px" }).text = "ProxLock " + VERSION;
-    ui.hint = label(ui.bar, { color: "#a9b9b2", fontSize: "13px", marginLeft: "12px", marginTop: "6px" });
+    label(ui.bar, { color: c.go, fontSize: "20px" }).text = "ProxLock " + VERSION;
+    ui.hint = label(ui.bar, { color: c.soft, fontSize: "13px", marginLeft: "12px", marginTop: "6px" });
     ui.hint.text = "Drag here to move";
     try {
       ui.bar.SetDraggable(true);
       $.RegisterEventHandler("DragStart", ui.bar, startDrag);
       $.RegisterEventHandler("DragEnd", ui.bar, function () { stopDrag(); return true; });
     } catch (e) { ui.hint.text = ""; log("window can't be moved: " + e); }
-    ui.status = label(ui.box, { color: "#ffffff", fontSize: "17px", width: "100%", marginTop: "4px" });
-    ui.list = label(ui.box, { color: "#c8d6d0", fontSize: "15px", width: "100%", marginTop: "4px" });
-    ui.menu = make("Panel", ui.box, "", { flowChildren: "down", marginTop: "8px" });
-    ui.rowA = make("Panel", ui.menu, "", { flowChildren: "right", marginBottom: "6px" });
-    ui.rowB = make("Panel", ui.menu, "", { flowChildren: "right", marginBottom: "6px" });
-    ui.rowC = make("Panel", ui.menu, "", { flowChildren: "right" });
-    button(ui.rowA, "ProxOpen", "Open voice page", openPage);
-    ui.mute = button(ui.rowA, "ProxMute", "", change(function () { set.muted = !set.muted; }));
-    ui.leave = button(ui.rowA, "ProxLeave", "", change(function () { leftKey = leftKey ? "" : room.code; }));
-    button(ui.rowB, "ProxLess", "Range -", change(function () { set.range = Math.max(3, set.range - (set.range > 20 ? 5 : 1)); }));
-    button(ui.rowB, "ProxMore", "Range +", change(function () { set.range = Math.min(100, set.range + (set.range >= 20 ? 5 : 1)); }));
-    ui.range = label(ui.rowB, { color: "#ffffff", fontSize: "15px", marginTop: "5px" });
-    ui.team = button(ui.rowC, "ProxTeam", "", change(function () { set.team = !set.team; }));
-    ui.auto = button(ui.rowC, "ProxAuto", "", change(function () { set.auto = !set.auto; }));
-    button(ui.rowC, "ProxDetails", "Details", function () { details = !details; });
-    ui.rowC.style.marginBottom = "6px";
-    ui.rowD = make("Panel", ui.menu, "", { flowChildren: "right" });
-    ui.copy = button(ui.rowD, "ProxCopy", "Copy details", copyDetails);
-    button(ui.rowD, "ProxReset", "Reset position", resetPosition);
-    ui.details = label(ui.box, { color: "#a9b9b2", fontSize: "13px", width: "100%", marginTop: "8px" });
-    ui.pill = make("Label", hud, "ProxLockPill", { fontSize: "15px", padding: "4px 10px", backgroundColor: "#101614cc", horizontalAlign: "right", verticalAlign: "top", marginTop: "150px", marginRight: "24px", zIndex: "890" });
+    ui.status = label(ui.box, { color: c.text, fontSize: "17px", width: "100%", marginTop: "4px" });
+    ui.people = make("Panel", ui.box, "ProxPeople", { flowChildren: "down", width: "100%", marginTop: "6px" });
+
+    ui.menu = make("Panel", ui.box, "ProxMenu", { flowChildren: "down", marginTop: "10px" });
+    var main = row(ui.menu);
+    ui.mute = button(main, "ProxMute", "", change(function () { set.muted = !set.muted; }));
+    ui.leave = button(main, "ProxLeave", "", change(function () { leftKey = leftKey ? "" : room.code; }));
+    button(main, "ProxOpen", "Open voice page", openPage);
+    ui.more = button(row(ui.menu), "ProxSettings", "", function () { settings = !settings; tick2(); });
+
+    ui.settings = make("Panel", ui.menu, "ProxSettingsBox", { flowChildren: "down", marginTop: "2px" });
+    var a = row(ui.settings), b = row(ui.settings), d = row(ui.settings), e2 = row(ui.settings);
+    button(a, "ProxLess", "Range -", change(function () { set.range = Math.max(3, set.range - (set.range > 20 ? 5 : 1)); }));
+    button(a, "ProxMore", "Range +", change(function () { set.range = Math.min(100, set.range + (set.range >= 20 ? 5 : 1)); }));
+    ui.range = label(a, { color: c.text, fontSize: "15px", marginTop: "5px" });
+    ui.team = button(b, "ProxTeam", "", change(function () { set.team = !set.team; }));
+    ui.height = button(b, "ProxHeight", "", change(function () { set.height = !set.height; }));
+    ui.theme = button(d, "ProxTheme", "", change(nextTheme));
+    ui.auto = button(d, "ProxAuto", "", change(function () { set.auto = !set.auto; }));
+    button(e2, "ProxDetails", "Details", function () { details = !details; });
+    ui.copy = button(e2, "ProxCopy", "Copy details", copyDetails);
+    button(e2, "ProxReset", "Reset position", resetPosition);
+    ui.details = label(ui.box, { color: c.soft, fontSize: "13px", width: "100%", marginTop: "8px" });
+    ui.pill = make("Label", hud, "ProxLockPill", { fontSize: "15px", padding: "4px 10px", backgroundColor: c.bg, borderRadius: "4px", horizontalAlign: "right", verticalAlign: "top", marginTop: "150px", marginRight: "24px", zIndex: "890" });
+  }
+  // One line per player: portrait that glows while they talk, name, hero and a volume bar.
+  function personRow(i) {
+    var c = T(), o = rows[i];
+    if (o && ok(o.el)) return o;
+    o = rows[i] = { hero: "" };
+    o.el = make("Panel", ui.people, "ProxPerson" + i, { flowChildren: "right", width: "100%", height: "50px", marginBottom: "4px" });
+    o.frame = make("Panel", o.el, "", { width: "44px", height: "44px", borderRadius: "50%", border: "3px solid " + c.line, backgroundColor: c.btn, verticalAlign: "center" });
+    try { o.pic = $.CreatePanel("CitadelHeroImage", o.frame, "", { heroimagestyle: "icon", scaling: "stretch-to-cover-preserve-aspect" }); }
+    catch (e) { try { o.pic = $.CreatePanel("CitadelHeroImage", o.frame, ""); } catch (e2) { o.pic = null; log("no portraits: " + e2); } }
+    if (o.pic) { o.pic.style.width = "100%"; o.pic.style.height = "100%"; o.pic.style.borderRadius = "50%"; }
+    var mid = make("Panel", o.el, "", { flowChildren: "down", width: "210px", marginLeft: "10px", verticalAlign: "center" });
+    o.name = make("Label", mid, "", { color: c.text, fontSize: "16px", whiteSpace: "nowrap", textOverflow: "ellipsis", width: "100%" });
+    o.sub = make("Label", mid, "", { fontSize: "13px" });
+    var bar = make("Panel", o.el, "", { width: "70px", height: "8px", backgroundColor: c.line, borderRadius: "4px", verticalAlign: "center" });
+    o.fill = make("Panel", bar, "", { height: "100%", width: "0%", backgroundColor: c.go, borderRadius: "4px" });
+    o.vol = make("Label", o.el, "", { color: c.soft, fontSize: "14px", marginLeft: "8px", verticalAlign: "center" });
+    return o;
+  }
+  // Touches the game's panels only when something changed.
+  function put(o, key, value, fn) { if (o[key] === value) return; o[key] = value; try { fn(value); } catch (e) { log("panel: " + e); } }
+  function showPeople(t, who) {
+    var c = T(), list = [];
+    if (t && t.room) {
+      list.push({ n: (who.me || "You") + " (you)", h: who.hero, s: "friend", v: set.muted ? 0 : 100, t: t.talking, note: set.muted ? "Muted" : "Mic live" });
+      t.peers.slice(0, 11).sort(function (a, b) { return (a.s === "friend" ? 0 : 1) - (b.s === "friend" ? 0 : 1); }).forEach(function (p) {
+        list.push({ n: p.n || "Player", h: p.h, s: p.s, v: p.v, t: p.t, note: p.m ? "Muted by you" : p.v > 0 ? p.v + "%" : "Out of range" });
+      });
+    }
+    list.forEach(function (p, i) {
+      var o = personRow(i), side = p.s === "friend" ? c.go : p.s === "enemy" ? c.enemy : c.soft;
+      o.el.visible = true;
+      put(o, "kName", p.n, function (v) { o.name.text = v; });
+      put(o, "kSub", (heroNames[p.h] || (p.h ? "Hero " + p.h : "")) + "|" + side, function (v) { o.sub.text = v.split("|")[0]; o.sub.style.color = side; });
+      put(o, "kNote", p.note, function (v) { o.vol.text = v; });
+      put(o, "kVol", p.v, function (v) { o.fill.style.width = v + "%"; });
+      put(o, "kTalk", !!p.t, function (v) { o.frame.style.border = "3px solid " + (v ? c.go : c.line); o.frame.style.boxShadow = v ? c.go + " 0px 0px 10px 2px" : "none"; });
+      put(o, "kHero", String(p.h || ""), function (v) { if (o.pic) { o.pic.visible = !!v; if (v) try { o.pic.SetHeroID(Number(v)); } catch (e) { o.pic.visible = false; log("portrait: " + e); } } });
+    });
+    for (var i = list.length; i < rows.length; i++) if (rows[i] && ok(rows[i].el)) rows[i].el.visible = false;
   }
   function place(esc, open, board) {
     var want = open ? esc : hud;
@@ -373,17 +436,17 @@
   }
   function status(code, away, left) {
     var t = tab(), st = ui.state || {};
-    if (!ready) return ["Download the mod from your ProxLock page. This copy has no address in it.", "#ff8a80"];
-    if (!linkUp()) return [now() - startedAt < 20000 ? "Connecting..." : "Can't reach the ProxLock page", "#ffd75e"];
-    if (!t && page.opened && now() - page.opened < 300000) return ["Voice page opened. If it asks, the code is " + (page.check || "..."), "#ffd75e"];
-    if (!t) return ["Voice page is not open. Press Escape, then Open voice page", "#ffd75e"];
-    if (t.ver !== VERSION) return ["Versions differ: download the latest mod from the voice page", "#ff8a80"];
-    if (t.mic === "ask" || t.mic === "blocked") return ["Allow the microphone on the voice page", "#ffd75e"];
-    if (leftKey) return ["You left voice for this match", "#c8d6d0"];
-    if (t.room && left !== null) return ["Match over, voice ends in " + Math.ceil(left) + " s", "#ffd75e"];
-    if (t.room && t.snd === false) return ["Click once on the voice page to turn on sound", "#ffd75e"];
-    if (t.room) return [(t.peers.length ? t.peers.length + " in proximity room" : "In room, nobody else yet") + (st.open ? ", everyone can hear" : "") + (t.muted ? ", mic muted" : ", mic live"), t.muted ? "#c8d6d0" : "#8ff0c0"];
-    return [away || !code ? "Ready, waiting for a match" : "Joining room...", "#c8d6d0"];
+    if (!ready) return ["Download the mod from your ProxLock page. This copy has no address in it.", T().bad];
+    if (!linkUp()) return [now() - startedAt < 20000 ? "Connecting..." : "Can't reach the ProxLock page", T().warn];
+    if (!t && page.opened && now() - page.opened < 300000) return ["Voice page opened. If it asks, the code is " + (page.check || "..."), T().warn];
+    if (!t) return ["Voice page is not open. Press Escape, then Open voice page", T().warn];
+    if (t.ver !== VERSION) return ["Versions differ: download the latest mod from the voice page", T().bad];
+    if (t.mic === "ask" || t.mic === "blocked") return ["Allow the microphone on the voice page", T().warn];
+    if (leftKey) return ["You left voice for this match", T().soft];
+    if (t.room && left !== null) return ["Match over, voice ends in " + Math.ceil(left) + " s", T().warn];
+    if (t.room && t.snd === false) return ["Click once on the voice page to turn on sound", T().warn];
+    if (t.room) return [(t.peers.length ? t.peers.length + " in proximity room" : "In room, nobody else yet") + (st.open ? ", everyone can hear" : "") + (t.muted ? ", mic muted" : ", mic live"), t.muted ? T().soft : T().go];
+    return [away || !code ? "Ready, waiting for a match" : "Joining room...", T().soft];
   }
 
   function tick2() {
@@ -405,7 +468,7 @@
       ver: VERSION, room: left === 0 || leftKey ? "" : code, left: !!leftKey, muted: set.muted, ack: ack, hero: who.hero, name: who.me, heroes: who.heroes, roster: who.list,
       speed: m && m.mySpeed !== null ? round(m.mySpeed) : null,
       icons: m && m.me ? m.others.map(function (o) { return { n: o.n, t: o.team, v: Math.round(o.vol * 20) / 20, s: o.speed === null ? null : round(o.speed) }; }) : [],
-      score: score, end: code && left !== null ? Math.ceil(left) : null,
+      theme: set.theme, score: score, end: code && left !== null ? Math.ceil(left) : null,
       // Everyone hears everyone before the match, in every buying phase and in the last 15 seconds.
       open: left !== null || hudHas(["GameStatePreGame", "GameStatePreGameWait", "PreGameHeroDraft", "StreetBrawlBuyPhase"])
     };
@@ -423,25 +486,30 @@
     ui.status.text = st[0]; ui.status.style.color = st[1];
     ui.pill.text = "ProxLock " + VERSION + ": " + st[0]; ui.pill.style.color = st[1];
     ui.pill.visible = !ui.box.visible && !over;
-    ui.list.text = t && t.room ? t.peers.slice(0, 11).map(function (p) { return (p.n || "Player") + "   " + p.v + "%" + (p.t ? "   talking" : ""); }).join("\n") : "";
+    if (ui.box.visible) showPeople(t, who);
     ui.leave.text = leftKey ? "Rejoin voice" : "Leave voice";
     ui.mute.text = set.muted ? "Unmute mic" : "Mute mic";
     ui.range.text = set.range + "% of map";
     ui.team.text = "Teammates: " + (set.team ? "on" : "off");
+    ui.height.text = "Height: " + (set.height ? "on" : "off");
+    ui.theme.text = "Theme: " + T().name;
+    ui.more.text = settings ? "Hide settings" : "Settings";
+    ui.settings.visible = settings;
     ui.auto.text = "Auto-open: " + (set.auto ? "on" : "off");
     if (details) ui.details.text = report();
     if (now() - lastLog > 10000 && code) { lastLog = now(); log(report().replace(/\n/g, " | ")); }
   }
+  function levelName(n) { return n > 0 ? "high" : n < 0 ? "low" : "level"; }
   function report() {
     var t = tab(), m = last.m, who = last.who || { list: [] };
     var L = ["ProxLock mod " + VERSION + ", page " + (t ? t.ver : "not connected") + ", link code " + (linkUp() ? page.check : "?") + ", servers " + (linkUp() ? page.online : 0) + "/3",
       "Room: " + (last.code || "none") + "   Score: " + (last.score ? last.score.join("-") : "none") + "   Open voice: " + !!(ui.state && ui.state.open) + "   Ending: " + (last.left === null || last.left === undefined ? "no" : Math.ceil(last.left) + " s"),
       "Players: " + who.list.map(function (x) { return x.n + "/" + (x.h || "?") + "/" + (x.s || "?"); }).join(", "),
-      "Me: " + (who.me || "name not found") + "   hero " + (who.hero || "?") + "   " + (m && m.me ? (m.me.x * 100).toFixed(1) + ", " + (m.me.y * 100).toFixed(1) : "no position") + "   range " + set.range + "%",
+      "Me: " + (who.me || "name not found") + "   hero " + (who.hero || "?") + "   " + (m && m.me ? (m.me.x * 100).toFixed(1) + ", " + (m.me.y * 100).toFixed(1) : "no position") + "   range " + set.range + "%, height " + (set.height ? "on" : "off") + (m && m.me ? ", I am " + levelName(m.level) : ""),
       "Voice: " + (t && t.info || "none") + (t && t.refused ? "   refused " + t.refused : "")];
     if (m && m.me) m.others.slice().sort(function (a, b) { return a.dist - b.dist; }).slice(0, 7).forEach(function (o) {
       var owner = t && t.room ? t.peers.filter(function (p) { return p.i === o.n; })[0] : null;
-      L.push((o.team || "unknown") + " icon " + o.n + ": " + o.dist.toFixed(1) + "% away, vol " + Math.round(o.vol * 100) + "%" + (owner ? " = " + owner.n : ""));
+      L.push((o.team || "unknown") + " icon " + o.n + ": " + o.dist.toFixed(1) + "% away, " + levelName(o.level) + ", vol " + Math.round(o.vol * 100) + "%" + (owner ? " = " + owner.n : ""));
     });
     return L.join("\n");
   }

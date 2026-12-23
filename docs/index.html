@@ -7,34 +7,37 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src https://deadlock-api.com https://*.deadlock-api.com; media-src 'self' blob:; connect-src 'self' https://api.deadlock-api.com wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884 wss://test.mosquitto.org:8081; base-uri 'none'; form-action 'none'">
 <title>ProxLock</title>
 <style>
-:root{color-scheme:dark;--bg:#0f1513;--card:#18211e;--line:#2b3834;--text:#eef4f1;--soft:#a9b9b2;--go:#8ff0c0;--friend:#8ff0c0;--enemy:#ff9d7a}
+:root{color-scheme:dark;--bg:#0f1513;--card:#18211e;--line:#2b3834;--text:#eef4f1;--soft:#a9b9b2;--go:#8ff0c0;--on:#08130e;--enemy:#ff9d7a;--btn:#26332f;--edge:#42544d;--well:#0b100e;--bad:#ff8a80}
+[data-theme=midnight]{--bg:#0a0f1c;--card:#131b2e;--line:#26324e;--text:#f2f5ff;--soft:#b4bfd9;--go:#8ab8ff;--on:#07101f;--enemy:#ff9aa8;--btn:#22304f;--edge:#41547f;--well:#070b15;--bad:#ff8f8f}
+[data-theme=brass]{--bg:#17100a;--card:#231910;--line:#453420;--text:#fbf1dd;--soft:#cdbb9b;--go:#e9b95c;--on:#1b1206;--enemy:#f08a6c;--btn:#3b2c1a;--edge:#6d5431;--well:#100b06;--bad:#ff8a70}
+[data-theme=contrast]{--bg:#000;--card:#000;--line:#8a8a8a;--text:#fff;--soft:#e6e6e6;--go:#00ff9c;--on:#000;--enemy:#ffb000;--btn:#1c1c1c;--edge:#fff;--well:#111;--bad:#ff8080}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
 main{max-width:1040px;margin:0 auto;padding:28px 20px 40px}
 h1{font-size:26px;margin:0}h2{font-size:18px;margin:0 0 8px}p{margin:0 0 12px}.soft{color:var(--soft)}
 section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px;margin-top:16px}
-button{font:inherit;color:var(--text);background:#26332f;border:1px solid #42544d;border-radius:6px;padding:8px 14px;cursor:pointer}
+button{font:inherit;color:var(--text);background:var(--btn);border:1px solid var(--edge);border-radius:6px;padding:8px 14px;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
-button.main{background:var(--go);border-color:var(--go);color:#08130e;font-weight:600}
-button.stop{border-color:#8a4a41}
+button.main{background:var(--go);border-color:var(--go);color:var(--on);font-weight:600}
+button.stop{border-color:var(--bad)}
 button:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid var(--go);outline-offset:2px}
 .row{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}.left{justify-content:flex-start}
 #status{font-size:22px;font-weight:600}#score{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
-.live{color:var(--soft)}.live.on{color:#ff8a80;font-weight:600}
+.live{color:var(--soft)}.live.on{color:var(--bad);font-weight:600}
 #board{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px;margin-top:16px}
-#board section{margin:0}#board h2{margin-bottom:16px}#board h2{color:var(--friend)}#board section+section h2{color:var(--enemy)}
+#board section{margin:0}#board h2{margin-bottom:16px}#board h2{color:var(--go)}#board section+section h2{color:var(--enemy)}
 .cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:18px 12px}
 .card{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;min-width:0;--near:1}
 .card strong{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card .soft,.card .state{font-size:14px;line-height:1.35}.card .state{color:var(--soft)}.card button{padding:4px 12px;margin-top:6px;font-size:14px}
-.pic{position:relative;width:104px;height:104px;border-radius:50%;background:#26332f;margin-bottom:8px;display:grid;place-items:center;opacity:var(--near);box-shadow:0 0 0 3px #33443d;transition:opacity .25s,box-shadow .12s}
+.pic{position:relative;width:104px;height:104px;border-radius:50%;background:var(--btn);margin-bottom:8px;display:grid;place-items:center;opacity:var(--near);box-shadow:0 0 0 3px var(--line);transition:opacity .25s,box-shadow .12s}
 .pic span{font-size:30px;font-weight:600;color:var(--soft)}
-.pic img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover;object-position:50% 15%;background:#26332f}
-.talk .pic{box-shadow:0 0 0 4px var(--go),0 0 22px 4px #8ff0c088}
+.pic img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover;object-position:50% 15%;background:var(--btn)}
+.talk .pic{box-shadow:0 0 0 4px var(--go),0 0 22px 2px var(--go)}
 .new{animation:join .4s ease-out}@keyframes join{from{opacity:0;transform:scale(.85)}}
 @media (prefers-reduced-motion:reduce){.new{animation:none}.pic{transition:none}}
-ol{padding-left:22px;margin:0 0 12px}code{background:#0b100e;padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
-pre{background:#0b100e;padding:12px;border-radius:6px;overflow:auto;margin:8px 0 12px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+ol{padding-left:22px;margin:0 0 12px}code{background:var(--well);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--well);padding:12px;border-radius:6px;overflow:auto;margin:8px 0 12px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
 #linkCode{font-size:26px;letter-spacing:4px;font-weight:700;font-variant-numeric:tabular-nums}
 </style>
 </head>
@@ -106,6 +109,6 @@ Write   citadel</pre>
     </section>
   </div>
 </main>
-<script src="voice.js?v=1.3"></script>
+<script src="voice.js?v=1.4"></script>
 </body>
 </html>

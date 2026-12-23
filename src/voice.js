@@ -152,18 +152,26 @@ function onGame (d) {
   const before = JSON.stringify([myHello(), roster()])
   game = d; gameAt = Date.now()
   if (cmd && d.ack === cmd.n) cmd = null
+  setTheme(d.theme)
   readIcons()
   if (room && typeof d.speed === 'number') room.pace(d.speed)
   applyVolumes(); applyMute()
   if (room && JSON.stringify([myHello(), roster()]) !== before) { room.seats(); room.hello() }
   follow()
 }
+// The theme is chosen in the game. Remember it, so the page looks right before Deadlock connects.
+function setTheme (t) {
+  if (!['proxlock', 'midnight', 'brass', 'contrast'].includes(t) || document.documentElement.dataset.theme === t) return
+  document.documentElement.dataset.theme = t; store.set('theme', t)
+}
+let toldAt = 0, toldTalk = ''
 function tell () {
   if (!link) return
+  toldAt = Date.now()
   link.send({
     ver: VERSION, mic: micState, snd: !soundBlocked, muted: muted(), room: roomCode, cmd, talking,
     info: (room ? room.info() : 'not in a room').slice(0, 500), refused: room ? room.refused() : 0,
-    peers: peers().slice(0, 12).map(p => ({ n: p.name, i: p.icon, v: Math.round(p.vol * 100), t: !!p.talking }))
+    peers: peers().slice(0, 12).map(p => ({ n: p.name, i: p.icon, v: Math.round(p.vol * 100), t: !!p.talking, h: p.hero, s: p.side, m: p.muted }))
   })
 }
 // Mute and leave are shared: the page shows the change at once and the mod confirms it.
@@ -208,6 +216,9 @@ function voices () {
     p.talking = p.vol > 0 && now - (p.loudAt || 0) < 350
     const c = cards.get(p.id); if (c) c.el.classList.toggle('talk', p.talking)
   }
+  // Tell the game quickly when someone starts or stops talking, so its glow keeps up.
+  const talk = (talking ? 'me,' : '') + peers().filter(p => p.talking).map(p => p.id).join()
+  if (talk !== toldTalk && now - toldAt > 350) { toldTalk = talk; tell() }
   const me = cards.get('me'); if (me) me.el.classList.toggle('talk', talking)
 }
 
@@ -320,6 +331,7 @@ $('download').onclick = $('download2').onclick = async () => {
 
 async function start () {
   $('version').textContent = 'Version ' + VERSION
+  setTheme(store.get('theme'))
   // Never run inside another website, where a click could be tricked out of someone.
   if (window.top !== window) { $('app').hidden = true; $('framed').hidden = false; return }
   const fromUrl = new URLSearchParams(location.hash.slice(1)).get('pair')

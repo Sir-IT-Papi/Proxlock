@@ -14,7 +14,7 @@ const page = async (url, fast) => { const c = await b.newContext({ permissions: 
 const evil = await page('evil.html' + Q)
 // A game link that the attacker (or a real mod) controls.
 const drive = (p, pair, state) => p.evaluate(async ([pair, state]) => { window.__st = state; if (window.__l) return; window.__l = await X.L.openLink(pair, 'game', 'tab', d => { window.__tab = d }, () => {}); setInterval(() => window.__st && window.__l.send(window.__st), 400) }, [pair, state])
-const base = { ver: '1.3', room, muted: false, left: false, hero: '84', name: 'Amy', heroes: { 84: 'friend', 13: 'enemy', 25: 'enemy' }, roster, icons: [], speed: 0, open: true, end: null, score: null }
+const base = { ver: '1.4', room, muted: false, left: false, hero: '84', name: 'Amy', heroes: { 84: 'friend', 13: 'enemy', 25: 'enemy' }, roster, icons: [], speed: 0, open: true, end: null, score: null }
 
 const bad1 = 'b'.repeat(32); const v = await page('index.html' + Q + '#pair=' + bad1, true); await drive(evil, bad1, base); await sleep(4000)
 check("stranger's link: mic stays off, page asks", (await v.textContent('#live')) === 'Microphone off' && await v.isVisible('#linkCard'))

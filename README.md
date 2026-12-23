@@ -17,7 +17,7 @@ After that it joins and leaves by itself. The same file works on Windows and on 
 
 ## What it does
 
-- Voice fades with distance on your minimap. An enemy hidden on your minimap is silent.
+- Voice is at full volume in the closest 40% of your range, then fades to silence at the edge. It is halved when the minimap marks someone as higher or lower than you. An enemy hidden on your minimap is silent.
 - Everyone hears everyone before the match, in each buying phase, and for 15 seconds after the match.
 - The match ends when a Street Brawl team reaches 3, or at the end screen in other modes. Then the microphone and all voice connections close.
 - If Deadlock closes, voice stops after 15 seconds and the page shuts down after 2 minutes.
@@ -45,7 +45,7 @@ npm run build
 npm test
 ```
 
-`src/version.js` and `VERSION` in `mod/proxlock.js` must match. You need Node 22, Python 3 and Chrome. The published page is the `docs` folder. Third-party licences are in `docs/LICENSES.txt`. Hero artwork belongs to Valve and is loaded from deadlock-api.com, not stored here.
+`src/version.js` and `VERSION` in `mod/proxlock.js` must match. You need Node 22, Python 3 and Chrome. Themes are listed in both `mod/proxlock.js` and `docs/index.html`. The published page is the `docs` folder. Third-party licences are in `docs/LICENSES.txt`. Hero artwork belongs to Valve and is loaded from deadlock-api.com, not stored here.
 
 ## Temporary test page
 
