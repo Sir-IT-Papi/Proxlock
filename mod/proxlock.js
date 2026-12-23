@@ -1,7 +1,7 @@
-// ProxLock 1.1. Reads only what Deadlock's own interface shows this player.
+// ProxLock 1.2. Reads only what Deadlock's own interface shows this player.
 (function () {
   "use strict";
-  var TAG = "[ProxLock] ";
+  var TAG = "[ProxLock] ", VERSION = "1.2";
   var SITE = "PROXLOCK_SITE_~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~".replace(/\s+$/, "");
   var ready = SITE.indexOf("PROXLOCK_SITE_") !== 0;
   var ctx = $.GetContextPanel(), hud = ctx, cache = {}, ui = {}, bridge = null;
@@ -197,7 +197,7 @@
       bridge.style.width = "2px"; bridge.style.height = "2px"; bridge.style.opacity = "0.01";
       bridge.hittest = false;
       $.RegisterEventHandler("HTMLTitle", bridge, function (a, b) { onTitle(typeof b === "string" ? b : a); });
-      bridge.SetURL(SITE + "bridge.html");
+      bridge.SetURL(SITE + "bridge.html?v=" + VERSION);
       sentHash = ""; log("link page opened");
     } catch (e) { log("link failed: " + e); }
   }
@@ -224,7 +224,7 @@
     var hash = encodeURIComponent(JSON.stringify(msg));
     if (hash === sentHash || (now() - sentAt < 240 && !dirty && !opened)) return;
     sentHash = hash; sentAt = now(); dirty = false;
-    try { bridge.SetURL(SITE + "bridge.html#" + hash); } catch (e) { log("send failed: " + e); }
+    try { bridge.SetURL(SITE + "bridge.html?v=" + VERSION + "#" + hash); } catch (e) { log("send failed: " + e); }
   }
   function openPage() {
     if (!linkUp()) return;
@@ -248,7 +248,7 @@
   function label(parent, style) { style.whiteSpace = "normal"; return make("Label", parent, "", style); }
   function build(parent) {
     ui.box = make("Panel", parent, "ProxLock", { flowChildren: "down", width: "430px", padding: "12px", backgroundColor: "#101614ee", horizontalAlign: "right", verticalAlign: "center", marginRight: "24px", zIndex: "900" });
-    label(ui.box, { color: "#8ff0c0", fontSize: "20px" }).text = "ProxLock";
+    label(ui.box, { color: "#8ff0c0", fontSize: "20px" }).text = "ProxLock " + VERSION;
     ui.status = label(ui.box, { color: "#ffffff", fontSize: "17px", width: "100%", marginTop: "4px" });
     ui.list = label(ui.box, { color: "#c8d6d0", fontSize: "15px", width: "100%", marginTop: "4px" });
     ui.menu = make("Panel", ui.box, "", { flowChildren: "down", marginTop: "8px" });
@@ -282,9 +282,10 @@
     if (!ready) return ["Download the mod from your ProxLock page. This copy has no address in it.", "#ff8a80"];
     if (!linkUp()) return [now() - startedAt < 20000 ? "Connecting..." : "Can't reach the ProxLock page", "#ffd75e"];
     if (!t) return ["Voice page is not open. Press Escape, then Open voice page", "#ffd75e"];
+    if (t.ver !== VERSION) return ["Versions differ: download the latest mod from the voice page", "#ff8a80"];
     if (t.mic === "ask" || t.mic === "blocked") return ["Allow the microphone on the voice page", "#ffd75e"];
     if (t.room && t.snd === false) return ["Click once on the voice page to turn on sound", "#ffd75e"];
-    if (t.room) return [(t.peers.length ? t.peers.length + " in proximity room" : t.found && t.found.length ? "Found " + t.found[0] + (t.stuck ? ", but the connection is blocked" : ", connecting...") : "In room, nobody else yet") + (t.muted ? ", mic muted" : ", mic live"), t.muted ? "#c8d6d0" : "#8ff0c0"];
+    if (t.room) return [(t.peers.length ? t.peers.length + " in proximity room" : "In room, nobody else yet") + (t.muted ? ", mic muted" : ", mic live"), t.muted ? "#c8d6d0" : "#8ff0c0"];
     return [away || !code ? "Ready, waiting for a match" : "Joining room...", "#c8d6d0"];
   }
 
@@ -300,7 +301,7 @@
     else if (!match.id && now() - match.at > 10000) { match.at = now(); match.id = findMatchId(); }
     var code = updateRoom(who.names, match.id), m = code ? readMap() : null, round = function (x) { return Math.round(x * 100) / 100; };
     ui.state = {
-      room: code, muted: set.muted, hero: who.hero, name: who.me, heroes: who.heroes,
+      ver: VERSION, room: code, muted: set.muted, hero: who.hero, name: who.me, heroes: who.heroes,
       speed: m && m.mySpeed !== null ? round(m.mySpeed) : null,
       icons: m && m.me ? m.others.map(function (o) { return { n: o.n, t: o.team, v: Math.round(o.vol * 20) / 20, s: o.speed === null ? null : round(o.speed) }; }) : [],
       pre: hudHas(["GameStatePreGame", "GameStatePreGameWait", "PreGameHeroDraft"])
@@ -323,7 +324,7 @@
     ui.team.text = "Teammates: " + (set.team ? "on" : "off");
     ui.auto.text = "Auto-open: " + (set.auto ? "on" : "off");
     if (details) {
-      var L = ["ProxLock 1.1   Room: " + (code || "none") + "   Match ID: " + (match.id || "not readable") + "   Brokers: " + (linkUp() ? page.online : 0),
+      var L = ["Room: " + (code || "none") + "   Match ID: " + (match.id || "not readable") + "   Brokers: " + (linkUp() ? page.online : 0),
         "Names: " + who.names.slice().sort().join(", "),
         "Me: " + (who.me || "name not found") + "   hero " + (who.hero || "?") + "   " + (m && m.me ? (m.me.x * 100).toFixed(1) + ", " + (m.me.y * 100).toFixed(1) : "no position"),
         "Connection: " + (t && t.info || "none")];

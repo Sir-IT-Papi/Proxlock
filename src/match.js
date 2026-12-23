@@ -6,10 +6,10 @@ const slot = () => Math.floor(Date.now() / STEP)
 
 export class Track {
   constructor () { this.data = new Map() }
-  add (speed) {
-    if (typeof speed !== 'number' || !isFinite(speed)) return
+  add (speed, age = 0) {
+    if (typeof speed !== 'number' || !isFinite(speed) || !(age >= 0 && age < 5000)) return
     const now = slot()
-    this.data.set(now, speed)
+    this.data.set(Math.floor((Date.now() - age) / STEP), speed)
     for (const k of this.data.keys()) if (now - k > KEEP) this.data.delete(k); else break
   }
 }

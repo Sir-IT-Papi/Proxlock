@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>ProxLock test page</title>
+<style>
+:root{color-scheme:dark;--bg:#0f1513;--card:#18211e;--line:#2b3834;--text:#eef4f1;--soft:#a9b9b2;--go:#8ff0c0}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+main{max-width:620px;margin:0 auto;padding:40px 20px}
+h1{font-size:28px;margin:0}h2{font-size:18px;margin:0 0 8px}p{margin:0 0 12px}.soft{color:var(--soft)}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px;margin-top:16px}
+button{font:inherit;color:var(--text);background:#26332f;border:1px solid #42544d;border-radius:6px;padding:8px 14px;cursor:pointer}
+button.main{background:var(--go);border-color:var(--go);color:#08130e;font-weight:600}
+button:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+.row{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#status{font-size:20px;font-weight:600}.live{color:var(--soft)}.live.on{color:#ff8a80;font-weight:600}
+ul{list-style:none;margin:12px 0 0;padding:0}ul li{display:flex;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+ul li span{flex:1;min-width:0;overflow-wrap:anywhere}meter{width:120px}
+ol{padding-left:20px;margin:0 0 12px}code{background:#0b100e;padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{background:#0b100e;padding:12px;border-radius:6px;overflow:auto;margin:8px 0 12px}
+summary{cursor:pointer}
+label{display:block;margin:0 0 4px}input,select{font:inherit;color:var(--text);background:#0b100e;border:1px solid #42544d;border-radius:6px;padding:10px;width:100%;margin-bottom:14px}
+input[type=range]{padding:0;accent-color:var(--go)}li strong{color:var(--soft);font-weight:400}li strong.on{color:var(--go);font-weight:600}#error{color:#ff8a80;margin:12px 0 0}
+</style>
+<main>
+  <div class="row"><h1>ProxLock test page</h1><span id="version" class="soft"></span></div>
+  <p class="soft">Checks microphones and connections without Deadlock. No distance fade here.</p>
+  <section id="form">
+    <label for="name">Your name</label><input id="name" maxlength="32" placeholder="Phone" autocomplete="off">
+    <label for="room">Room code</label><input id="room" maxlength="40" placeholder="Any word, the same on each device" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <label for="route">Relay</label>
+    <select id="route"><option value="auto">Automatic (same as the real page)</option><option value="backup">Backup relay only</option></select>
+    <button id="join" class="main">Join room</button>
+    <p id="error" role="alert"></p>
+    <p id="old" class="soft" hidden>This browser can't use the backup relay, so it only works if the fast relay connects.</p>
+  </section>
+  <section id="inside" hidden>
+    <div class="row"><div id="status" role="status"></div><div id="micState" class="soft"></div></div>
+    <ul id="peers"></ul>
+    <label for="volume" style="margin-top:12px">Volume of others</label><input id="volume" type="range" min="0" max="100" value="100">
+    <div class="row" style="justify-content:flex-start"><button id="mute">Mute me</button><button id="leave">Leave room</button></div>
+    <p id="info" class="soft" style="font-size:14px;margin:12px 0 0;overflow-wrap:anywhere"></p>
+  </section>
+  <section>
+    <h2>How to test</h2>
+    <ol>
+      <li>Open this page on two devices and enter the same room code.</li>
+      <li>Use headphones, or put the devices in different rooms, to avoid echo.</li>
+      <li>Speak into one device. The other should say "Sound arriving".</li>
+    </ol>
+    <p style="margin:0">To join a real match room, enter the code shown on the ProxLock page while that player is in a match.</p>
+  </section>
+</main>
+<script src="test.js?v=1.2"></script>
+</html>
