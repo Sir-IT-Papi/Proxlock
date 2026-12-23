@@ -1,11 +1,11 @@
-// ProxLock 1.4. Reads only what Deadlock's own interface shows this player.
+// ProxLock 1.5. Reads only what Deadlock's own interface shows this player.
 (function () {
   "use strict";
-  var TAG = "[ProxLock] ", VERSION = "1.4";
+  var TAG = "[ProxLock] ", VERSION = "1.5";
   var SITE = "PROXLOCK_SITE_~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~".replace(/\s+$/, "");
   var ready = SITE.indexOf("PROXLOCK_SITE_") !== 0;
   var ctx = $.GetContextPanel(), hud = ctx, cache = {}, ui = {}, bridge = null;
-  var set = { range: 10, muted: false, team: true, auto: true, height: true, theme: "proxlock", x: -1, y: -1 }, dirty = false, loaded = false;
+  var set = { range: 10, muted: false, team: true, auto: true, height: true, spatial: true, face: "", theme: "proxlock", x: -1, y: -1 }, dirty = false, loaded = false;
   var page = null, pageAt = 0, lastTitle = "", sentHash = "", sentAt = 0, startedAt = Date.now(), autoTried = false;
   var room = { key: "", at: 0, code: "", gone: 0 }, end = { at: 0, off: 0 }, leftKey = "", ack = "";
   // Same names and colors as the themes in docs/index.html.
@@ -16,7 +16,7 @@
     contrast: { name: "High contrast", bg: "#000000ff", bar: "#222222ff", btn: "#333333", line: "#777777", text: "#ffffff", soft: "#e6e6e6", go: "#00ff9c", enemy: "#ffb000", warn: "#ffff00", bad: "#ff8080" }
   };
   function T() { return THEMES[set.theme] || THEMES.proxlock; }
-  var settings = false, rows = [], last = {}, drag = null, details = false, errors = 0, lastLog = 0;
+  var settings = false, dev = true, rows = [], last = {}, drag = null, details = false, errors = 0, lastLog = 0;
 
   function ok(p) { try { return !!p && (typeof p.IsValid !== "function" || p.IsValid()); } catch (e) { return false; } }
   function has(p, c) { try { return ok(p) && p.BHasClass(c); } catch (e) { return false; } }
@@ -83,6 +83,91 @@
     });
   }
 
+  // ---- which way you are facing, from the view cone on the minimap ----
+  // The map never turns, so angles are measured on it: 0 = up, 90 = right, 180 = down, 270 = left.
+  function turn(a) { return ((a % 360) + 360) % 360; }
+  function angleOf(dx, dy) { return turn(Math.atan2(dx, -dy) * 180 / Math.PI); }
+  function gap(a, b) { var d = turn(a - b); return d > 180 ? 360 - d : d; }
+  // Deadlock doesn't document how the cone is turned, so read it in every way that could work.
+  function readCone(map, me) {
+    var out = {}, cone = null, best = 1;
+    byClass(map, "client_cone_fov").forEach(function (p) {
+      var c = has(p, "player") ? centre(p, map) : null, d = c ? Math.abs(c.x - me.x) + Math.abs(c.y - me.y) : 1;
+      if (d < best) { best = d; cone = p; }
+    });
+    if (!ok(cone)) return out;
+    var sum = 0, found = false, parts = [cone.FindChildTraverse("MainImage")];
+    for (var p = cone; ok(p) && p !== map; p = p.GetParent()) parts.push(p);
+    parts.forEach(function (x) {
+      if (!ok(x)) return;
+      var t = "";
+      try { t = String(x.style.transform || "") + " " + (x.style.preTransformRotate2d ? "rotateZ(" + x.style.preTransformRotate2d + ")" : ""); } catch (e) {}
+      t.replace(/rotate(?:Z)?\(\s*(-?[\d.]+)(?:deg)?\s*\)/g, function (_, v) { sum += Number(v); found = true; });
+    });
+    if (found && isFinite(sum)) out.t = turn(sum);
+    // Two tiny markers, at the front and back of the cone. If the game turns them too, the line between them is the angle.
+    if (!ok(face.a) || !ok(face.b) || face.cone !== cone) {
+      [face.a, face.b].forEach(function (x) { if (ok(x)) x.DeleteAsync(0); });
+      face.cone = cone;
+      face.a = make("Panel", cone, "ProxFront", { width: "2px", height: "2px", opacity: "0", horizontalAlign: "center", verticalAlign: "top" });
+      face.b = make("Panel", cone, "ProxBack", { width: "2px", height: "2px", opacity: "0", horizontalAlign: "center", verticalAlign: "bottom" });
+      face.a.hittest = face.b.hittest = false;
+    }
+    var a = where(face.a), b = where(face.b);
+    if (a && b && Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > 4) out.g = angleOf(a.x - b.x, a.y - b.y);
+    return out;
+  }
+  // People mostly run where they look. So compare the cone with the running direction for each possible zero
+  // point (up, right, down, left) and each turning direction, and use the one that clearly fits best.
+  var face = { stats: {}, first: {}, moved: {}, old: {}, raw: {} };
+  function toFacing(raw, how) { return turn(raw * how.sign + how.zero); }
+  function parseHow(t) { var m = /^([tg]):(-?1):(0|90|180|270)$/.exec(t || ""); return m ? { way: m[1], sign: Number(m[2]), zero: Number(m[3]) } : null; }
+  function readFacing(map, me) {
+    var raw = face.raw = readCone(map, me.pos), tr = me.track, a = tr[0], b = tr[tr.length - 1];
+    var run = me.speed > 0.5 && a && b ? angleOf(b.x - a.x, b.y - a.y) : null;
+    Object.keys(raw).forEach(function (way) {
+      if (!(way in face.first)) face.first[way] = raw[way];
+      if (gap(raw[way], face.first[way]) > 40) face.moved[way] = true; // it really turns
+      var old = face.old[way] || (face.old[way] = []);
+      old.push(raw[way]); if (old.length > 6) old.shift();
+      if (run === null || old.length < 6 || old.some(function (x) { return gap(x, raw[way]) > 25; })) return;
+      var q = Math.round(run / 90) % 4;
+      [1, -1].forEach(function (sign) { [0, 90, 180, 270].forEach(function (zero) {
+        var k = way + ":" + sign + ":" + zero, st = face.stats[k] || (face.stats[k] = [[0, 0], [0, 0], [0, 0], [0, 0]]), fit = Math.cos((toFacing(raw[way], { sign: sign, zero: zero }) - run) * Math.PI / 180);
+        st[q][0]++; st[q][1] += (fit - st[q][1]) / Math.min(st[q][0], 60);
+      }); });
+    });
+    var list = Object.keys(face.stats).filter(function (k) { return face.moved[k[0]]; }).map(function (k) {
+      var seen = face.stats[k].filter(function (x) { return x[0] >= 4; });
+      return [seen.length < 3 ? -1 : seen.reduce(function (n, x) { return n + x[1]; }, 0) / seen.length, k];
+    }).sort(function (x, y) { return y[0] - x[0]; });
+    if (list.length > 1 && list[0][0] > 0.5) {
+      var rival = list.filter(function (x) { return x[1][0] === list[0][1][0]; })[1];
+      if (list[0][0] - rival[0] > 0.2 && set.face !== list[0][1] && !(parseHow(set.face) && face.moved[set.face[0]] && fitOf(list, set.face) > list[0][0] - 0.1)) { set.face = list[0][1]; dirty = true; log("facing learned: " + set.face); }
+    }
+    var how = parseHow(set.face);
+    return how && face.moved[how.way] && how.way in raw ? toFacing(raw[how.way], how) : null;
+  }
+  function fitOf(list, k) { var x = list.filter(function (y) { return y[1] === k; })[0]; return x ? x[0] : -1; }
+  // For testing: the line from your guardians to the enemy guardians.
+  function readAxis(map) {
+    if (face.axisAt && now() - face.axisAt < 5000) return;
+    face.axisAt = now();
+    var f = [0, 0, 0], e = [0, 0, 0];
+    byClass(map, "boss").forEach(function (p) {
+      var to = has(p, "friend") ? f : has(p, "enemy") ? e : null, c = to && has(p, "active") ? centre(p, map) : null;
+      if (c) { to[0] += c.x; to[1] += c.y; to[2]++; }
+    });
+    if (f[2] && e[2]) face.axis = angleOf(e[0] / e[2] - f[0] / f[2], e[1] / e[2] - f[1] / f[2]);
+  }
+  function facingText(m) {
+    var raw = Object.keys(face.raw).map(function (k) { return k + Math.round(face.raw[k]) + (face.moved[k] ? "" : " (not turning yet)"); }).join(", ") || "cone not readable";
+    if (!m || m.facing === null || m.facing === undefined) return "learning, run around in all directions   [" + raw + "]";
+    var names = ["up on the map", "right on the map", "down on the map", "left on the map"], word = names[Math.round(m.facing / 90) % 4];
+    if (typeof face.axis === "number") word = ["enemy side", "right of the enemy side", "your side", "left of the enemy side"][Math.round(turn(m.facing - face.axis) / 90) % 4];
+    return word + ", " + Math.round(m.facing) + " degrees   [" + raw + ", " + set.face + "]";
+  }
+
   // The minimap marks icons that are on higher or lower ground. It gives no exact height.
   function level(icon) { return has(icon, "arrowUp") ? 1 : has(icon, "arrowDown") || has(icon, "arrowLow") ? -1 : 0; }
 
@@ -92,7 +177,7 @@
   function readMap() {
     var map = game("hud_minimap");
     if (!map) return null;
-    var out = { me: null, mySpeed: 0, others: [], total: 0 }, t = now(), live = [];
+    var out = { me: null, mySpeed: 0, others: [], total: 0 }, t = now(), live = [], mine = null;
     byClass(map, "player").forEach(function (panel) {
       if (!has(panel, "map_button")) return;
       var o = icons.filter(function (x) { return x.panel === panel; })[0] || { panel: panel, n: nextIcon++, track: [] };
@@ -103,16 +188,20 @@
       while (o.track.length > 2 && t - o.track[1].t >= 1000) o.track.shift();
       var a = o.track[0], dt = (t - a.t) / 1000;
       o.speed = dt >= 0.7 ? Math.sqrt(Math.pow(pos.x - a.x, 2) + Math.pow(pos.y - a.y, 2)) * 100 / dt : null;
-      if (local) { out.me = pos; out.level = level(panel); out.mySpeed = o.speed; return; }
+      if (local) { mine = o; o.pos = pos; out.me = pos; out.level = level(panel); out.mySpeed = o.speed; return; }
       o.pos = pos;
       o.team = has(panel, "enemy") ? "enemy" : has(panel, "friend") ? "friend" : "";
       o.level = level(panel);
       out.others.push(o);
     });
     icons = live;
+    out.facing = null;
+    if (mine) try { out.facing = readFacing(map, mine); readAxis(map); } catch (e) { if (!face.bad) { face.bad = true; log("facing: " + e); } }
     if (out.me) out.others.forEach(function (o) {
       var dx = o.pos.x - out.me.x, dy = o.pos.y - out.me.y;
       o.dist = Math.sqrt(dx * dx + dy * dy) * 100;
+      // 0 = in front of you, 90 = on your right. Right next to each other the direction means nothing.
+      o.angle = out.facing === null || !set.spatial || o.dist < 1.2 ? null : turn(angleOf(dx, dy) - out.facing);
       o.vol = o.team === "friend" && !set.team ? 0 : volume(o.dist, set.range) * (set.height && o.level !== out.level ? 0.5 : 1);
     });
     return out;
@@ -237,7 +326,7 @@
     if (!loaded) {
       loaded = true;
       var saved = page.settings || {};
-      ["range", "muted", "team", "auto", "height", "theme", "x", "y"].forEach(function (k) { if (typeof saved[k] === typeof set[k]) set[k] = saved[k]; });
+      ["range", "muted", "team", "auto", "height", "spatial", "face", "theme", "x", "y"].forEach(function (k) { if (typeof saved[k] === typeof set[k]) set[k] = saved[k]; });
       if (!THEMES[set.theme]) set.theme = "proxlock";
       restyle();
       set.range = Math.max(3, Math.min(100, Math.round(set.range)));
@@ -331,7 +420,7 @@
     var t = report(), done = false;
     try { done = $.DispatchEvent("CopyStringToClipboard", t, t) !== false; } catch (e) {}
     if (!done) try {
-      if (!ok(ui.entry)) ui.entry = make("TextEntry", ui.menu, "ProxCopyBox", { width: "100%", height: "28px", fontSize: "12px", marginTop: "6px" });
+      if (!ok(ui.entry)) ui.entry = make("TextEntry", ui.dev, "ProxCopyBox", { width: "100%", height: "28px", fontSize: "12px", marginTop: "6px" });
       ui.entry.text = t.replace(/\n/g, " | "); ui.entry.SetFocus(); ui.entry.SelectAll();
       done = $.DispatchEvent("TextEntryCopyToClipboard", ui.entry) !== false;
     } catch (e) { log("copy: " + e); }
@@ -367,17 +456,22 @@
     ui.more = button(row(ui.menu), "ProxSettings", "", function () { settings = !settings; tick2(); });
 
     ui.settings = make("Panel", ui.menu, "ProxSettingsBox", { flowChildren: "down", marginTop: "2px" });
-    var a = row(ui.settings), b = row(ui.settings), d = row(ui.settings), e2 = row(ui.settings);
-    button(a, "ProxLess", "Range -", change(function () { set.range = Math.max(3, set.range - (set.range > 20 ? 5 : 1)); }));
-    button(a, "ProxMore", "Range +", change(function () { set.range = Math.min(100, set.range + (set.range >= 20 ? 5 : 1)); }));
-    ui.range = label(a, { color: c.text, fontSize: "15px", marginTop: "5px" });
-    ui.team = button(b, "ProxTeam", "", change(function () { set.team = !set.team; }));
-    ui.height = button(b, "ProxHeight", "", change(function () { set.height = !set.height; }));
-    ui.theme = button(d, "ProxTheme", "", change(nextTheme));
-    ui.auto = button(d, "ProxAuto", "", change(function () { set.auto = !set.auto; }));
+    var a = row(ui.settings), b = row(ui.settings);
+    ui.team = button(a, "ProxTeam", "", change(function () { set.team = !set.team; }));
+    ui.spatial = button(a, "ProxSpatial", "", change(function () { set.spatial = !set.spatial; }));
+    ui.theme = button(b, "ProxTheme", "", change(nextTheme));
+    ui.auto = button(b, "ProxAuto", "", change(function () { set.auto = !set.auto; }));
+    ui.devButton = button(row(ui.settings), "ProxDev", "", function () { dev = !dev; tick2(); });
+    ui.dev = make("Panel", ui.settings, "ProxDevBox", { flowChildren: "down" });
+    var d = row(ui.dev), e2 = row(ui.dev), f = row(ui.dev);
+    button(d, "ProxLess", "Range -", change(function () { set.range = Math.max(3, set.range - (set.range > 20 ? 5 : 1)); }));
+    button(d, "ProxMore", "Range +", change(function () { set.range = Math.min(100, set.range + (set.range >= 20 ? 5 : 1)); }));
+    ui.range = label(d, { color: c.text, fontSize: "15px", marginTop: "5px" });
+    ui.height = button(e2, "ProxHeight", "", change(function () { set.height = !set.height; }));
     button(e2, "ProxDetails", "Details", function () { details = !details; });
     ui.copy = button(e2, "ProxCopy", "Copy details", copyDetails);
-    button(e2, "ProxReset", "Reset position", resetPosition);
+    button(f, "ProxReset", "Reset position", resetPosition);
+    button(f, "ProxRelearn", "Relearn facing", change(function () { set.face = ""; face.stats = {}; }));
     ui.details = label(ui.box, { color: c.soft, fontSize: "13px", width: "100%", marginTop: "8px" });
     ui.pill = make("Label", hud, "ProxLockPill", { fontSize: "15px", padding: "4px 10px", backgroundColor: c.bg, borderRadius: "4px", horizontalAlign: "right", verticalAlign: "top", marginTop: "150px", marginRight: "24px", zIndex: "890" });
   }
@@ -467,7 +561,7 @@
     ui.state = {
       ver: VERSION, room: left === 0 || leftKey ? "" : code, left: !!leftKey, muted: set.muted, ack: ack, hero: who.hero, name: who.me, heroes: who.heroes, roster: who.list,
       speed: m && m.mySpeed !== null ? round(m.mySpeed) : null,
-      icons: m && m.me ? m.others.map(function (o) { return { n: o.n, t: o.team, v: Math.round(o.vol * 20) / 20, s: o.speed === null ? null : round(o.speed) }; }) : [],
+      icons: m && m.me ? m.others.map(function (o) { return { n: o.n, t: o.team, v: Math.round(o.vol * 20) / 20, s: o.speed === null ? null : round(o.speed), a: o.angle === null ? null : Math.round(o.angle / 5) * 5 }; }) : [],
       theme: set.theme, score: score, end: code && left !== null ? Math.ceil(left) : null,
       // Everyone hears everyone before the match, in every buying phase and in the last 15 seconds.
       open: left !== null || hudHas(["GameStatePreGame", "GameStatePreGameWait", "PreGameHeroDraft", "StreetBrawlBuyPhase"])
@@ -495,6 +589,9 @@
     ui.theme.text = "Theme: " + T().name;
     ui.more.text = settings ? "Hide settings" : "Settings";
     ui.settings.visible = settings;
+    ui.spatial.text = "3D voice: " + (!set.spatial ? "off" : last.m && last.m.facing === null ? "on, learning" : "on");
+    ui.devButton.text = dev ? "Hide dev tools" : "Dev";
+    ui.dev.visible = dev;
     ui.auto.text = "Auto-open: " + (set.auto ? "on" : "off");
     if (details) ui.details.text = report();
     if (now() - lastLog > 10000 && code) { lastLog = now(); log(report().replace(/\n/g, " | ")); }
@@ -506,10 +603,11 @@
       "Room: " + (last.code || "none") + "   Score: " + (last.score ? last.score.join("-") : "none") + "   Open voice: " + !!(ui.state && ui.state.open) + "   Ending: " + (last.left === null || last.left === undefined ? "no" : Math.ceil(last.left) + " s"),
       "Players: " + who.list.map(function (x) { return x.n + "/" + (x.h || "?") + "/" + (x.s || "?"); }).join(", "),
       "Me: " + (who.me || "name not found") + "   hero " + (who.hero || "?") + "   " + (m && m.me ? (m.me.x * 100).toFixed(1) + ", " + (m.me.y * 100).toFixed(1) : "no position") + "   range " + set.range + "%, height " + (set.height ? "on" : "off") + (m && m.me ? ", I am " + levelName(m.level) : ""),
+      "Facing: " + facingText(m),
       "Voice: " + (t && t.info || "none") + (t && t.refused ? "   refused " + t.refused : "")];
     if (m && m.me) m.others.slice().sort(function (a, b) { return a.dist - b.dist; }).slice(0, 7).forEach(function (o) {
       var owner = t && t.room ? t.peers.filter(function (p) { return p.i === o.n; })[0] : null;
-      L.push((o.team || "unknown") + " icon " + o.n + ": " + o.dist.toFixed(1) + "% away, " + levelName(o.level) + ", vol " + Math.round(o.vol * 100) + "%" + (owner ? " = " + owner.n : ""));
+      L.push((o.team || "unknown") + " icon " + o.n + ": " + o.dist.toFixed(1) + "% away, " + levelName(o.level) + (o.angle === null || o.angle === undefined ? "" : ", " + ["in front", "on your right", "behind you", "on your left"][Math.round(o.angle / 90) % 4]) + ", vol " + Math.round(o.vol * 100) + "%" + (owner ? " = " + owner.n : ""));
     });
     return L.join("\n");
   }

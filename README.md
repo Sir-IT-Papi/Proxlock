@@ -18,6 +18,7 @@ After that it joins and leaves by itself. The same file works on Windows and on 
 ## What it does
 
 - Voice is at full volume in the closest 40% of your range, then fades to silence at the edge. It is halved when the minimap marks someone as higher or lower than you. An enemy hidden on your minimap is silent.
+- 3D voice: with headphones, voices come from the player's direction. The mod reads your view cone on the minimap and learns its zero point from how you run. This stays on your PC.
 - Everyone hears everyone before the match, in each buying phase, and for 15 seconds after the match.
 - The match ends when a Street Brawl team reaches 3, or at the end screen in other modes. Then the microphone and all voice connections close.
 - If Deadlock closes, voice stops after 15 seconds and the page shuts down after 2 minutes.

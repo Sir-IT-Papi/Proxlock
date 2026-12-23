@@ -10,8 +10,8 @@ const clean = s => String(s || '').replace(/[\u0000-\u001f]/g, '').slice(0, 32)
 
 function apply () {
   for (const p of room ? room.peers.values() : []) {
-    if (p.el) { p.el.volume = p.fast ? volume : 0; if (p.fast && p.el.paused) p.el.play().catch(() => {}) }
-    if (p.rx) p.rx.volume(p.fast ? 0 : volume)
+    if (p.el && p.el.paused) p.el.play().catch(() => {})
+    if (p.out) p.out.set(volume, p.fast)
   }
 }
 async function join () {

@@ -29,7 +29,8 @@ async function player (name, team) {
   await ctx.addInitScript(() => {
     const A = window.Audio; window.__a = []; window.Audio = function () { const a = new A(); window.__a.push(a); return a }
     const R = window.RTCPeerConnection; window.__p = []; window.RTCPeerConnection = class extends R { constructor (...x) { super(...x); window.__p.push(this) } }
-    const C = window.AudioContext; window.AudioContext = class extends C { createGain () { const g = super.createGain(), an = this.createAnalyser(); g.connect(an); (window.__g ||= []).push([g, an]); return g } }
+    // Listen to exactly what goes to the speakers, one meter per ear.
+    const con = AudioNode.prototype.connect; AudioNode.prototype.connect = function (d, ...x) { if (d instanceof AudioDestinationNode) { const c = this.context; if (!c.__ears) { const s = c.createChannelSplitter(2), up = new GainNode(c, { channelCount: 2, channelCountMode: 'explicit' }); con.call(up, s); c.__ears = up; window.__ears = [0, 1].map(i => { const a = c.createAnalyser(); a.fftSize = 2048; con.call(s, a, i); return a }) } con.call(this, c.__ears) } return con.call(this, d, ...x) }
     const g = navigator.mediaDevices?.getUserMedia.bind(navigator.mediaDevices); if (g) navigator.mediaDevices.getUserMedia = async c => { const s = await g(c); (window.__m ||= []).push(...s.getTracks()); return s }
     window.close = () => { window.__closed = true }
   })
@@ -37,13 +38,17 @@ async function player (name, team) {
   const hud = w.hud = new P('CitadelHud', 'Hud'), root = new P('Panel', 'x', hud); hud.actuallayoutwidth = 1920; hud.actuallayoutheight = 1080; w.esc = new P('E', 'EscapeMenu', hud); w.esc.actuallayoutwidth = 1920; w.esc.actuallayoutheight = 1080
   const map = new P('M', 'hud_minimap', hud); map.actuallayoutwidth = map.actuallayoutheight = 360; w.icons = {}
   for (const n in HERO) { const i = new P('Panel', '', map); ['map_button', 'player', 'active'].forEach(c => i.cl.add(c)); i.actuallayoutwidth = i.actuallayoutheight = 20; if (n === name) i.cl.add('localplayer'); else i.cl.add((['Amy', 'Zed'].includes(n) ? 0 : 1) === team ? 'friend' : 'enemy'); w.icons[n] = i }
+  // View cone. The simulated game counts the other way round and from the right, so the mod has to learn it.
+  const cone = new P('Panel', '', map); cone.cl.add('client_cone_fov'); cone.cl.add('player'); cone.actuallayoutwidth = cone.actuallayoutheight = 234
+  w.face = a => { cone.style.transform = `translate3d(0px,0px,0px) rotateZ( ${(-a + 90).toFixed(1)}deg )`; cone.actualxoffset = w.icons[name].actualxoffset - 107; cone.actualyoffset = w.icons[name].actualyoffset - 107 }; w.face(0)
+  for (const [t, x, y] of [['friend', .5, .85], ['enemy', .5, .15]]) { const b = new P('Panel', '', map); ['map_button', 'boss', 'active', t].forEach(c => b.cl.add(c)); b.actuallayoutwidth = b.actuallayoutheight = 20; b.actualxoffset = x * 360 - 10; b.actualyoffset = y * 360 - 10 }
   const tb = w.top = new P('Panel', 'TopBar', hud); [['TeamFriendly', ['Amy', 'Zed']], ['TeamEnemy', ['Bob', 'Cat']]].forEach(([t, l]) => { const c = new P('Panel', 'PlayersContainer', new P('Panel', t, tb)); l.forEach(n => { const p = new P('Panel', '', c); if (n === name) p.cl.add('IsLocalPlayer'); new P('B', 'HeroBadge', p).heroid = HERO[n]; const x = new P('Label', '', p); x.cl.add('PlayerName'); x.text = n; const hn = new P('Label', '', p); hn.cl.add('HeroName'); hn.text = 'H-' + n }) })
   new P('Panel', 'StretBrawlContainer', tb); tb.cl.add('gamemode_streetbrawl')
   w.move = (n, x, y) => { w.icons[n].actualxoffset = x * 360 - 10; w.icons[n].actualyoffset = y * 360 - 10 }
   hud.cl.add('InHideout')
   const bridge = await ctx.newPage()
   const dl = await ctx.newPage(); await dl.goto('http://localhost:8080/pc/index.html' + Q); const [d] = await Promise.all([dl.waitForEvent('download'), dl.click('#download')]); const vpk = fs.readFileSync(await d.path()); await dl.close()
-  const a = vpk.indexOf('// ProxLock 1.4'), src = vpk.subarray(a, vpk.indexOf('})();\n', a) + 6).toString()
+  const a = vpk.indexOf('// ProxLock 1.5'), src = vpk.subarray(a, vpk.indexOf('})();\n', a) + 6).toString()
   class GameDate extends Date { static now () { return Date.now() + skew } }
   const $ = { GetContextPanel: () => root, Msg: m => w.logs.push(m), Schedule: (t, f) => setTimeout(f, t * 1000),
     CreatePanel: (t, p, i) => { const n = new P(t, i, p); n.GetPositionWithinWindow = () => n.at || { x: 0, y: 0 }; n.SetDraggable = () => {}; if (t === 'CitadelHeroImage') n.SetHeroID = h => { n.hero = h }; n.SetFocus = n.SelectAll = () => {}; if (t === 'CitadelHTMLPanel') n.SetURL = u => { bridge.evaluate(x => { location.hash = x }, u.split('#')[1] || '').catch(() => {}); if (!u.includes('#')) bridge.goto(u + Q.replace('?', '&')) }; return n },
@@ -55,20 +60,17 @@ async function player (name, team) {
   w.id = i => hud.FindChildTraverse(i); w.click = i => w.id(i).onactivate(); w.pill = () => w.id('ProxLockPill').text; w.box = () => w.id('ProxLock').all().map(x => x.text).filter(Boolean).join(' | ')
   w.menu = on => hud.cl[on ? 'add' : 'delete']('ShowEscapeMenu')
   w.vol = () => w.voice.evaluate(() => { const s = [...document.querySelectorAll('#board .card')].filter(c => c.querySelector('button')).map(c => c.querySelector('.state').textContent); return s.map(x => /Volume/.test(x) ? parseInt(x.slice(7)) / 100 : 0) })
-  w.loud = () => w.voice.evaluate(async fast => {
-    let top = 0
-    for (let i = 0; i < 40; i++) {
-      if (fast) { for (const p of window.__p) if (p.connectionState === 'connected') (await p.getStats()).forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'audio') top = Math.max(top, (s.audioLevel || 0) * Math.max(0, ...window.__a.map(a => a.paused ? 0 : a.volume))) }) }
-      else for (const [, an] of window.__g || []) { const d = new Float32Array(an.fftSize); an.getFloatTimeDomainData(d); for (const x of d) top = Math.max(top, Math.abs(x)) }
-      await new Promise(resolve => (window.__T || setTimeout)(resolve, 25))
-    }
-    return +top.toFixed(4)
-  }, FAST)
+  w.ears = () => w.voice.evaluate(async () => {
+    const top = [0, 0], sum = [0, 0]
+    for (let i = 0; i < 40; i++) { (window.__ears || []).forEach((a, e) => { const d = new Float32Array(a.fftSize); a.getFloatTimeDomainData(d); for (const x of d) { top[e] = Math.max(top[e], Math.abs(x)); sum[e] += x * x } }); await new Promise(resolve => (window.__T || setTimeout)(resolve, 25)) }
+    return { top: Math.max(...top), l: Math.sqrt(sum[0]), r: Math.sqrt(sum[1]) }
+  })
+  w.loud = async () => +(await w.ears()).top.toFixed(4)
   w.micOn = () => w.voice.evaluate(() => (window.__m || []).some(t => t.readyState === 'live'))
   return w
 }
 const A = await player('Amy', 0), B = await player('Bob', 1), all = [A, B], on = c => all.forEach(w => w.hud.cl.add(c)), no = c => all.forEach(w => w.hud.cl.delete(c))
-for (const w of all) check(w.name + ' mod starts', await until(() => /1\.4: Voice page is not open/.test(w.pill())), w.pill())
+for (const w of all) check(w.name + ' mod starts', await until(() => /1\.5: Voice page is not open/.test(w.pill())), w.pill())
 
 // ---- linking ----
 for (const w of all) { w.menu(1); await sleep(400); w.click('ProxOpen') }
@@ -100,6 +102,18 @@ A.icons.Bob.cl.add('arrowUp'); check('someone above you is half as loud', await 
 pos.Bob = [.565, .5]; check('mid distance fades', await until(async () => { const v = (await A.vol())[0]; return v > .15 && v < .45 }), JSON.stringify(await A.vol()))
 pos.Bob = [.51, .5]; await until(async () => (await A.vol())[0] === 1); A.icons.Bob.cl.delete('active'); check('hidden enemy is silent', await until(async () => (await A.vol())[0] === 0)); A.icons.Bob.cl.add('active')
 
+// ---- 3D voice ----
+check('3D voice waits until it knows the angle', /3D voice: on, learning/.test(A.box())); { const e = await A.ears(); check('same in both ears until then', Math.abs(e.l / e.r - 1) < .05, [e.l, e.r].join(' ')) }
+{ const t = Date.now(); while (Date.now() - t < 20000 && !/3D voice: on(?!,)/.test(A.box())) { const a = (Date.now() - t) / 9000 * 2 * Math.PI; pos.Amy = [.5 + .03 * Math.cos(a), .5 + .03 * Math.sin(a)]; A.move('Amy', ...pos.Amy); A.face((a * 180 / Math.PI + 180 + 25 * Math.sin(a * 5)) % 360); await sleep(50) } check('learns the angle by running around', /3D voice: on(?!,)/.test(A.box()), ((Date.now() - t) / 1000).toFixed(1) + ' s') }
+pos.Amy = [.5, .5]; pos.Bob = [.525, .5]; A.click('ProxDetails')
+const side = async (a, name, good) => { A.face(a); await sleep(1500); const e = await A.ears(), t = A.box(); check(name, good(e), 'left ' + e.l.toFixed(1) + ' right ' + e.r.toFixed(1)); return t }
+check('facing in words', /Facing: enemy side/.test(await side(0, 'Bob is east, I look at the enemy side: right ear', e => e.r > e.l * 1.5)))
+check('facing in words, turned round', /Facing: your side.*on your left/s.test(await side(180, 'I turn round: left ear', e => e.l > e.r * 1.5)))
+check('in front', /in front/.test(await side(90, 'looking at him: both ears', e => Math.abs(e.l / e.r - 1) < .15))); check('behind', /behind you/.test(await side(270, 'back to him: both ears', e => Math.abs(e.l / e.r - 1) < .15)))
+A.face(0); on('StreetBrawlBuyPhase'); await sleep(1500); { const e = await A.ears(); check('buying phase: normal sound', Math.abs(e.l / e.r - 1) < .05) } no('StreetBrawlBuyPhase')
+A.click('ProxSpatial'); await sleep(1500); { const e = await A.ears(); check('3D voice can be turned off', Math.abs(e.l / e.r - 1) < .05 && e.top > .01) } A.click('ProxSpatial'); A.click('ProxDetails')
+A.click('ProxDev'); check('dev tools can be hidden', !A.id('ProxDevBox').visible && A.id('ProxSpatial').par.visible); A.click('ProxDev'); pos.Bob = [.51, .5]
+
 // ---- shared mute, leave, window, copy ----
 B.menu(1); await sleep(400); B.click('ProxMute'); check('mute in game shows on the page', await until(async () => (await B.voice.textContent('#mute')) === 'Unmute me')); await sleep(1500); { const l = await A.loud(); check('muted = silence', l < .001, l) }
 await B.voice.click('#mute'); check('unmute on the page shows in game', await until(() => /mic live/.test(B.box()) && B.box().includes('Mute mic'))); check('sound is back', await until(async () => await A.loud() > .01))
@@ -121,6 +135,6 @@ for (const w of all) check(w.name + ': mic off and room closed', await until(asy
 check('no live voice connections', await A.voice.evaluate(() => window.__p.every(p => p.connectionState === 'closed'))); await sleep(7000); check('stays closed on the results screen', !(await A.micOn()) && !(await B.micOn()))
 on('InHideout'); all.forEach(w => { w.top.cl.delete('leftscore3'); w.top.cl.delete('rightscore1') }); await sleep(1500); no('InHideout'); check('next match joins again', await until(() => /1 in proximity room/.test(A.pill())))
 on('InHideout'); const t4 = Date.now(); check('leaving early cuts voice at once', await until(async () => !(await A.micOn()), 4000), ((Date.now() - t4) / 1000).toFixed(1) + ' s')
-check('version on page and in game', (await A.voice.textContent('#version')) === 'Version 1.4' && /1\.4/.test(A.pill()))
+check('version on page and in game', (await A.voice.textContent('#version')) === 'Version 1.5' && /1\.5/.test(A.pill()))
 const errs = all.flatMap(w => w.logs.filter(x => /error|failed|can't/.test(x))); check('no errors', !errs.length, JSON.stringify(errs).slice(0, 600))
 console.log(fail.length ? 'FAILED: ' + fail : 'ALL PASSED'); process.exit(0)

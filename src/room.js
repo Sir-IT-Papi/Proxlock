@@ -5,7 +5,7 @@
 import { BROKERS, connect, enc, dec, hash, hex, local, randomKey } from './link.js'
 import { b64, unb64, identity, join, openIdentity, roomKey, seal, text, unseal, voiceKey } from './crypto.js'
 import { every, sleep } from './timer.js'
-import { sender, supported, Receiver } from './audio.js'
+import { sender, supported, Output, Receiver } from './audio.js'
 
 // Open Relay's login is public by design: https://www.metered.ca/tools/openrelay/
 async function relayServers () {
@@ -126,7 +126,7 @@ export async function openRoom (code, mic, me, seatOf, onChange, fast = true) {
       const s = seatOf(p)
       if (!s || taken.has(s)) continue
       taken.add(s); p.seat = s; p.tries = 0; p.tryAt = 0; p.sat = Date.now()
-      p.rx = supported() ? new Receiver() : null
+      p.out = new Output(); p.rx = supported() ? new Receiver(p.out.backup) : null
       peers.set(p.id, p); shareKey(p); changed = true
     }
     if (changed) onChange()
@@ -136,7 +136,8 @@ export async function openRoom (code, mic, me, seatOf, onChange, fast = true) {
     if (p.pc) p.pc.close()
     if (p.rx) p.rx.close()
     if (p.el) { p.el.pause(); p.el.srcObject = null }
-    p.pc = p.rx = p.el = null
+    if (p.out) p.out.close()
+    p.pc = p.rx = p.el = p.out = null
     newVoiceKey() // whoever left can't decode what is said next
   }
   function forget (p) { known.delete(p.id); if (p.seat) { stand(p); onChange() } }
@@ -162,7 +163,7 @@ export async function openRoom (code, mic, me, seatOf, onChange, fast = true) {
     p.fast = false; p.callId = id
     const pc = p.pc = new RTCPeerConnection({ iceServers: servers, iceTransportPolicy: 'relay' })
     mic.getAudioTracks().forEach(t => pc.addTrack(t, mic))
-    pc.ontrack = e => { p.el = p.el || new Audio(); p.el.autoplay = true; p.el.volume = 0; p.el.srcObject = e.streams[0] || new MediaStream([e.track]); p.receiver = e.receiver; onChange() }
+    pc.ontrack = e => { p.el = p.el || new Audio(); p.el.autoplay = true; p.el.muted = true; const ms = e.streams[0] || new MediaStream([e.track]); p.el.srcObject = ms; p.el.play().catch(() => {}); if (p.out) p.out.stream(ms); p.receiver = e.receiver; onChange() }
     pc.onconnectionstatechange = () => {
       if (p.pc !== pc) return
       p.fast = pc.connectionState === 'connected'
@@ -254,7 +255,7 @@ export async function openRoom (code, mic, me, seatOf, onChange, fast = true) {
       stopTimer()
       if (stopVoice) stopVoice()
       const bye = say({ k: 'bye' }).catch(() => {})
-      for (const p of [...peers.values()]) { peers.delete(p.id); if (p.pc) p.pc.close(); if (p.rx) p.rx.close(); if (p.el) { p.el.pause(); p.el.srcObject = null } }
+      for (const p of [...peers.values()]) { peers.delete(p.id); if (p.pc) p.pc.close(); if (p.rx) p.rx.close(); if (p.el) { p.el.pause(); p.el.srcObject = null } if (p.out) p.out.close() }
       known.clear(); voice = null
       await Promise.race([bye, sleep(1000)])
       clients.forEach(c => c.end())
