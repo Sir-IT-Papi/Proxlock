@@ -1,11 +1,11 @@
-// ProxLock 1.0. Reads only what Deadlock's own interface shows this player.
+// ProxLock 1.1. Reads only what Deadlock's own interface shows this player.
 (function () {
   "use strict";
   var TAG = "[ProxLock] ";
   var SITE = "PROXLOCK_SITE_~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~".replace(/\s+$/, "");
   var ready = SITE.indexOf("PROXLOCK_SITE_") !== 0;
   var ctx = $.GetContextPanel(), hud = ctx, cache = {}, ui = {}, bridge = null;
-  var set = { range: 25, muted: false, team: true, auto: true }, dirty = false, loaded = false;
+  var set = { range: 10, muted: false, team: true, auto: true }, dirty = false, loaded = false;
   var page = null, pageAt = 0, lastTitle = "", sentHash = "", sentAt = 0, startedAt = Date.now(), autoTried = false;
   var room = { key: "", at: 0, code: "" }, match = { id: "", at: 0 }, details = false, errors = 0, lastLog = 0;
 
@@ -73,55 +73,41 @@
     });
   }
 
-  // Which hero an icon is, in a form that is the same on every player's PC.
-  function prop(p, k) {
-    var v;
-    try { v = p[k]; } catch (e) {}
-    if (v === undefined || v === null || v === "") { try { v = p.GetAttributeString(k, ""); } catch (e) {} }
-    return typeof v === "string" || typeof v === "number" ? String(v) : "";
-  }
-  function keysOf(icon) {
-    var out = {}, parts = [icon];
-    ["MainImage", "HeroBadge"].forEach(function (id) { try { var c = icon.FindChildTraverse(id); if (ok(c)) parts.push(c); } catch (e) {} });
-    parts.forEach(function (p) {
-      var id = prop(p, "heroid"), slot = prop(p, "playerslot"), srcs = [prop(p, "src"), prop(p, "defaultsrc")];
-      if (/^[1-9]\d*$/.test(id)) out["h:" + id] = 1;
-      if (/^\d+$/.test(slot)) out["s:" + slot] = 1;
-      try { srcs.push(String(p.style.backgroundImage || "")); } catch (e) {}
-      srcs.forEach(function (src) {
-        var m = /([a-z0-9_]+)\.(?:vtex|vsvg|png|psd|svg)/i.exec(src);
-        if (m) out["i:" + m[1].toLowerCase().replace(/(_(psd|png|svg|sm|mm))+$/, "")] = 1;
-      });
-    });
-    return Object.keys(out);
-  }
+  // The game doesn't say which player an icon belongs to. So each icon gets a number here, and the voice page
+  // works out who it is from the team and from how fast it moves. No positions are ever sent to other players.
+  var icons = [], nextIcon = 1;
   function readMap() {
     var map = game("hud_minimap");
     if (!map) return null;
-    var out = { me: null, myKeys: [], others: [], total: 0, named: 0 }, all = [], count = {};
-    byClass(map, "player").forEach(function (icon) {
-      if (!has(icon, "map_button")) return;
-      var o = { icon: icon, keys: keysOf(icon), local: has(icon, "localplayer") };
-      o.keys.forEach(function (k) { count[k] = (count[k] || 0) + 1; });
-      all.push(o);
-    });
-    all.forEach(function (o) {
-      o.keys = o.keys.filter(function (k) { return count[k] === 1; }); // shared by several icons = identifies nobody
-      out.total++;
-      if (o.local) { out.me = centre(o.icon, map); out.myKeys = o.keys; return; }
-      if (o.keys.length) out.named++;
-      if (!has(o.icon, "active")) return; // hidden from this player, so ignored
-      o.pos = centre(o.icon, map);
-      if (!o.pos) return;
-      o.team = has(o.icon, "enemy") ? "enemy" : has(o.icon, "friend") ? "friend" : "unknown";
+    var out = { me: null, mySpeed: 0, others: [], total: 0 }, t = now(), live = [];
+    byClass(map, "player").forEach(function (panel) {
+      if (!has(panel, "map_button")) return;
+      var o = icons.filter(function (x) { return x.panel === panel; })[0] || { panel: panel, n: nextIcon++, track: [] };
+      live.push(o); out.total++;
+      var local = has(panel, "localplayer"), seen = local || has(panel, "active"), pos = seen ? centre(panel, map) : null;
+      if (!pos) { o.track = []; return; } // hidden from this player, so ignored
+      o.track.push({ t: t, x: pos.x, y: pos.y });
+      while (o.track.length > 2 && t - o.track[1].t >= 1000) o.track.shift();
+      var a = o.track[0], dt = (t - a.t) / 1000;
+      o.speed = dt >= 0.7 ? Math.sqrt(Math.pow(pos.x - a.x, 2) + Math.pow(pos.y - a.y, 2)) * 100 / dt : null;
+      if (local) { out.me = pos; out.mySpeed = o.speed; return; }
+      o.pos = pos;
+      o.team = has(panel, "enemy") ? "enemy" : has(panel, "friend") ? "friend" : "";
       out.others.push(o);
     });
+    icons = live;
     if (out.me) out.others.forEach(function (o) {
       var dx = o.pos.x - out.me.x, dy = o.pos.y - out.me.y;
       o.dist = Math.sqrt(dx * dx + dy * dy) * 100;
       o.vol = o.team === "friend" && !set.team ? 0 : volume(o.dist, set.range);
     });
     return out;
+  }
+  function prop(p, k) {
+    var v;
+    try { v = p[k]; } catch (e) {}
+    if (v === undefined || v === null || v === "") { try { v = p.GetAttributeString(k, ""); } catch (e) {} }
+    return typeof v === "string" || typeof v === "number" ? String(v) : "";
   }
 
   // SHA-256, so a room code can't be turned back into the list it was made from without guessing the list.
@@ -155,20 +141,24 @@
     return H.map(function (x) { return ("0000000" + (x >>> 0).toString(16)).slice(-8); }).join("");
   }
   function readPlayers() {
-    var bar = game("TopBar"), out = { names: [], me: "", hero: "" };
+    var bar = game("TopBar"), out = { names: [], me: "", hero: "", heroes: {} }, mine = "";
     ["TeamFriendly", "TeamEnemy"].forEach(function (id) {
       var team = null, box = null;
       try { team = bar && bar.FindChildTraverse(id); box = team && team.FindChildTraverse("PlayersContainer"); } catch (e) {}
       if (box) kids(box).forEach(function (p) {
-        var n = text(byClass(p, "PlayerName")[0]);
+        var n = text(byClass(p, "PlayerName")[0]), h = "";
         if (!n || n === "#" || n === "...") return;
+        try { h = prop(p.FindChildTraverse("HeroBadge"), "heroid"); } catch (e) {}
+        if (!/^[1-9]\d*$/.test(h)) h = "";
         out.names.push(n);
+        if (h) out.heroes[h] = id;
         if (["IsLocalPlayer", "LocalPlayer", "localPlayer", "is_local_player", "isLocalPlayer", "local_player", "localplayer"].some(function (c) { return has(p, c); })) {
-          out.me = n;
-          try { out.hero = prop(p.FindChildTraverse("HeroBadge"), "heroid"); } catch (e) {}
+          out.me = n; out.hero = h; mine = id;
         }
       });
     });
+    // The two top bar sides are fixed teams, so work out which one is yours.
+    Object.keys(out.heroes).forEach(function (h) { out.heroes[h] = !mine ? "" : out.heroes[h] === mine ? "friend" : "enemy"; });
     return out;
   }
   // Room = match ID (when the interface shows one) + every player name. Same match, same code, no typing.
@@ -221,7 +211,7 @@
       loaded = true;
       var saved = page.settings || {};
       ["range", "muted", "team", "auto"].forEach(function (k) { if (typeof saved[k] === typeof set[k]) set[k] = saved[k]; });
-      set.range = Math.max(5, Math.min(100, set.range));
+      set.range = Math.max(3, Math.min(100, Math.round(set.range)));
     }
   }
   function linkUp() { return page && now() - pageAt < 8000; }
@@ -267,8 +257,8 @@
     ui.rowC = make("Panel", ui.menu, "", { flowChildren: "right" });
     button(ui.rowA, "ProxOpen", "Open voice page", openPage);
     ui.mute = button(ui.rowA, "ProxMute", "", change(function () { set.muted = !set.muted; }));
-    button(ui.rowB, "ProxLess", "Range -", change(function () { set.range = Math.max(5, set.range - 5); }));
-    button(ui.rowB, "ProxMore", "Range +", change(function () { set.range = Math.min(100, set.range + 5); }));
+    button(ui.rowB, "ProxLess", "Range -", change(function () { set.range = Math.max(3, set.range - (set.range > 20 ? 5 : 1)); }));
+    button(ui.rowB, "ProxMore", "Range +", change(function () { set.range = Math.min(100, set.range + (set.range >= 20 ? 5 : 1)); }));
     ui.range = label(ui.rowB, { color: "#ffffff", fontSize: "15px", marginTop: "5px" });
     ui.team = button(ui.rowC, "ProxTeam", "", change(function () { set.team = !set.team; }));
     ui.auto = button(ui.rowC, "ProxAuto", "", change(function () { set.auto = !set.auto; }));
@@ -294,7 +284,7 @@
     if (!t) return ["Voice page is not open. Press Escape, then Open voice page", "#ffd75e"];
     if (t.mic === "ask" || t.mic === "blocked") return ["Allow the microphone on the voice page", "#ffd75e"];
     if (t.room && t.snd === false) return ["Click once on the voice page to turn on sound", "#ffd75e"];
-    if (t.room) return [(t.peers.length ? t.peers.length + " in proximity room" : "In room, nobody else yet") + (t.muted ? ", mic muted" : ", mic live"), t.muted ? "#c8d6d0" : "#8ff0c0"];
+    if (t.room) return [(t.peers.length ? t.peers.length + " in proximity room" : t.found && t.found.length ? "Found " + t.found[0] + (t.stuck ? ", but the connection is blocked" : ", connecting...") : "In room, nobody else yet") + (t.muted ? ", mic muted" : ", mic live"), t.muted ? "#c8d6d0" : "#8ff0c0"];
     return [away || !code ? "Ready, waiting for a match" : "Joining room...", "#c8d6d0"];
   }
 
@@ -308,16 +298,12 @@
     var who = away || over ? { names: [], me: "", hero: "" } : readPlayers();
     if (who.names.length < 2) { match.id = ""; match.at = 0; }
     else if (!match.id && now() - match.at > 10000) { match.at = now(); match.id = findMatchId(); }
-    var code = updateRoom(who.names, match.id), m = code ? readMap() : null, vol = {}, me = [];
-    if (m) {
-      me = m.myKeys.slice();
-      if (/^[1-9]\d*$/.test(who.hero) && me.indexOf("h:" + who.hero) < 0) me.push("h:" + who.hero);
-      if (m.me) m.others.forEach(function (o) { if (o.vol > 0) o.keys.forEach(function (k) { vol[k] = Math.round(o.vol * 20) / 20; }); });
-    }
+    var code = updateRoom(who.names, match.id), m = code ? readMap() : null, round = function (x) { return Math.round(x * 100) / 100; };
     ui.state = {
-      room: code, muted: set.muted, me: me, name: who.me, vol: vol,
-      pre: hudHas(["GameStatePreGame", "GameStatePreGameWait", "PreGameHeroDraft"]),
-      noid: !!m && m.total > 1 && !m.named
+      room: code, muted: set.muted, hero: who.hero, name: who.me, heroes: who.heroes,
+      speed: m && m.mySpeed !== null ? round(m.mySpeed) : null,
+      icons: m && m.me ? m.others.map(function (o) { return { n: o.n, t: o.team, v: Math.round(o.vol * 20) / 20, s: o.speed === null ? null : round(o.speed) }; }) : [],
+      pre: hudHas(["GameStatePreGame", "GameStatePreGameWait", "PreGameHeroDraft"])
     };
     send(ui.state, false);
 
@@ -331,17 +317,19 @@
     ui.status.text = st[0]; ui.status.style.color = st[1];
     ui.pill.text = "ProxLock: " + st[0]; ui.pill.style.color = st[1];
     ui.pill.visible = !ui.box.visible && !over;
-    ui.list.text = t && t.room ? t.peers.slice(0, 11).map(function (p) { return (p.n || p.k[0] || "Player") + "   " + p.v + "%"; }).join("\n") : "";
+    ui.list.text = t && t.room ? t.peers.slice(0, 11).map(function (p) { return (p.n || "Player") + "   " + p.v + "%"; }).join("\n") : "";
     ui.mute.text = set.muted ? "Unmute mic" : "Mute mic";
     ui.range.text = set.range + "% of map";
     ui.team.text = "Teammates: " + (set.team ? "on" : "off");
     ui.auto.text = "Auto-open: " + (set.auto ? "on" : "off");
     if (details) {
-      var L = ["Room: " + (code || "none") + "   Match ID: " + (match.id || "not readable") + "   Players: " + who.names.length,
-        "Me: " + (m && m.me ? (m.me.x * 100).toFixed(1) + ", " + (m.me.y * 100).toFixed(1) : "no position") + "   " + (me.join(" ") || "NO IDENTITY") + "   name: " + (who.me || "not found"),
-        "Icons: " + (m ? m.total + ", identified " + m.named : "none") + "   Brokers: " + (linkUp() ? page.online : 0)];
+      var L = ["ProxLock 1.1   Room: " + (code || "none") + "   Match ID: " + (match.id || "not readable") + "   Brokers: " + (linkUp() ? page.online : 0),
+        "Names: " + who.names.slice().sort().join(", "),
+        "Me: " + (who.me || "name not found") + "   hero " + (who.hero || "?") + "   " + (m && m.me ? (m.me.x * 100).toFixed(1) + ", " + (m.me.y * 100).toFixed(1) : "no position"),
+        "Connection: " + (t && t.info || "none")];
       if (m && m.me) m.others.sort(function (a, b) { return a.dist - b.dist; }).slice(0, 7).forEach(function (o) {
-        L.push(o.team + " " + o.dist.toFixed(1) + "% vol " + Math.round(o.vol * 100) + "%  " + (o.keys.join(" ") || "NO IDENTITY"));
+        var owner = t && t.room ? t.peers.filter(function (p) { return p.i === o.n; })[0] : null;
+        L.push((o.team || "unknown") + " icon " + o.n + ": " + o.dist.toFixed(1) + "% away, vol " + Math.round(o.vol * 100) + "%" + (owner ? " = " + owner.n : ""));
       });
       ui.details.text = L.join("\n");
       if (now() - lastLog > 10000) { lastLog = now(); log(L.join(" | ")); }

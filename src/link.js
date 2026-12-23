@@ -50,3 +50,31 @@ export async function openLink (pair, me, other, onMessage, onOnline) {
     close () { clients.forEach(c => c.end(true)) }
   }
 }
+
+// Says "I'm in this room" through the relays, separately from the voice connection. That way ProxLock can tell
+// "nobody is here" apart from "someone is here but the direct connection failed".
+export async function openBeacon (code, id, name, onSeen) {
+  const key = await crypto.subtle.importKey('raw', await hash('proxlock-room-key|' + code), 'AES-GCM', false, ['encrypt', 'decrypt'])
+  const base = 'proxlock1/room/' + hex(await hash('proxlock-room-topic|' + code)).slice(0, 32) + '/'
+  const clients = BROKERS.map(url => {
+    const c = mqtt.connect(url, { reconnectPeriod: 5000, connectTimeout: 10000, clean: true, clientId: 'px' + randomKey().slice(0, 18) })
+    c.on('connect', () => { c.subscribe(base + '+'); say() })
+    c.on('error', () => {})
+    c.on('message', async (_, data) => {
+      try {
+        const m = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(0, 12) }, key, data.slice(12))))
+        if (m.id !== id) onSeen(String(m.id), m.name)
+      } catch (e) {}
+    })
+    return c
+  })
+  async function say () {
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const body = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify({ id, name: name() }))))
+    const out = new Uint8Array(12 + body.length)
+    out.set(iv); out.set(body, 12)
+    for (const c of clients) if (c.connected) c.publish(base + id, out)
+  }
+  const timer = setInterval(say, 4000)
+  return () => { clearInterval(timer); clients.forEach(c => c.end(true)) }
+}

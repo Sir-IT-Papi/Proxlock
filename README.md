@@ -19,6 +19,7 @@ Leave the page open. You join and leave match rooms automatically. The same file
 - The room code is made from the player names, plus the match ID when it is readable.
 - `src/` is the voice page. Voice goes directly between players over WebRTC. Public MQTT relays help them connect.
 - An enemy who is hidden on your minimap is silent. Positions are never sent to other players.
+- Deadlock doesn't say whose icon is whose. Players share only their own speed, and `src/match.js` compares it with the icons you can see.
 
 ## Known limits
 

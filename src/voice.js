@@ -1,5 +1,6 @@
 import { joinRoom } from '@trystero-p2p/mqtt'
-import { openLink, validKey, BROKERS } from './link.js'
+import { openLink, openBeacon, randomKey, validKey, BROKERS } from './link.js'
+import { Track, assign } from './match.js'
 import { patchMod } from './patch.js'
 
 const $ = id => document.getElementById(id)
@@ -13,15 +14,42 @@ let game = null, gameAt = 0            // newest message from the mod
 let room = null, roomCode = '', mic = null, hello = null, busy = false
 let micState = 'ask'                   // ask, ready, live, blocked
 let selfMute = false
-const peers = new Map()                // peerId -> { keys, name, el, vol, muted }
+const peers = new Map()                // peerId -> { name, hero, side, track, icon, el, vol, muted, tag }
+const icons = new Map()                // minimap icon number -> { side, track, vol, at }
+let tag = '', stopBeacon = null, pace = null, joinedAt = 0, lastError = ''
+const found = new Map()                // people seen in the room: tag -> { name, first, at }
 
 const clean = s => String(s || '').replace(/[\u0000-\u001f]/g, '').slice(0, 32)
-const cleanKeys = a => (Array.isArray(a) ? a : []).filter(k => typeof k === 'string').slice(0, 6).map(k => k.slice(0, 64))
+const isHero = h => /^[1-9]\d{0,5}$/.test(h || '')
 
+// An icon that is known to be this player gives the exact volume. Until then, use the loudest icon on
+// their team that nobody else has claimed, so you only hear them when someone it could be is near you.
 function volumeOf (p) {
   if (!game || p.muted) return 0
-  if (game.pre || game.noid || !p.keys.length) return 1
-  return Math.max(0, ...p.keys.map(k => Number(game.vol && game.vol[k]) || 0))
+  if (game.pre) return 1
+  if (p.icon) { const i = icons.get(p.icon); return i ? i.vol : 0 }
+  const taken = new Set(Array.from(peers.values(), x => x.icon))
+  let v = 0
+  for (const [n, i] of icons) if (!taken.has(n) && (!p.side || !i.side || i.side === p.side)) v = Math.max(v, i.vol)
+  return v
+}
+function readIcons () {
+  const now = Date.now()
+  for (const x of Array.isArray(game.icons) ? game.icons.slice(0, 24) : []) {
+    let i = icons.get(x.n)
+    if (!i) icons.set(x.n, i = { track: new Track() })
+    i.side = x.t; i.vol = Math.min(1, Math.max(0, Number(x.v) || 0)); i.at = now
+    i.track.add(x.s)
+  }
+  // Out of sight: silent at once, but remember whose icon it was.
+  for (const [n, i] of icons) { if (i.at !== now) i.vol = 0; if (now - i.at > 180000) icons.delete(n) }
+}
+function sides () {
+  const list = Object.values((game && game.heroes) || {}), count = { friend: 0, enemy: 0 }
+  for (const x of list) if (x in count) count[x]++
+  count.friend-- // yourself
+  for (const p of peers.values()) p.side = (game && game.heroes && isHero(p.hero) && game.heroes[p.hero]) || ''
+  return count
 }
 function applyVolumes () {
   for (const p of peers.values()) {
@@ -31,7 +59,7 @@ function applyVolumes () {
 }
 const muted = () => selfMute || !!(game && game.muted)
 function applyMute () { if (mic) mic.getAudioTracks().forEach(t => { t.enabled = !muted() }) }
-const myHello = () => ({ keys: cleanKeys(game && game.me), name: clean(game && game.name) })
+const myHello = () => ({ tag, hero: isHero(game && game.hero) ? game.hero : '', name: clean(game && game.name) })
 
 async function enter (code) {
   busy = true
@@ -39,12 +67,20 @@ async function enter (code) {
     mic = await navigator.mediaDevices.getUserMedia(AUDIO)
     micState = 'live'
     applyMute()
-    roomCode = code
+    roomCode = code; joinedAt = Date.now(); lastError = ''; tag = randomKey().slice(0, 16)
+    openBeacon(code, tag, () => clean(game && game.name), (t, name) => {
+      if (!/^[0-9a-f]{16}$/.test(t)) return
+      const f = found.get(t) || { first: Date.now() }
+      f.name = clean(name) || 'a player'; f.at = Date.now(); found.set(t, f)
+    }).then(stop => { if (roomCode === code) stopBeacon = stop; else stop() })
     const r = room = joinRoom({ appId: 'proxlock-deadlock-1', password: code, relayConfig: { urls: BROKERS, redundancy: BROKERS.length } }, code)
     const h = r.makeAction('hello')
     hello = to => h.send(myHello(), to ? { target: to } : undefined).catch(() => {})
-    const get = id => { if (!peers.has(id)) peers.set(id, { keys: [], name: '', el: null, vol: 0, muted: false }); return peers.get(id) }
-    h.onMessage((d, { peerId }) => { const p = get(peerId); p.keys = cleanKeys(d && d.keys); p.name = clean(d && d.name); p.known = true; applyVolumes(); draw() })
+    const get = id => { if (!peers.has(id)) peers.set(id, { name: '', hero: '', side: '', tag: '', track: new Track(), icon: 0, el: null, vol: 0, muted: false }); return peers.get(id) }
+    h.onMessage((d, { peerId }) => { const p = get(peerId); p.name = clean(d && d.name); p.hero = isHero(d && d.hero) ? d.hero : ''; p.tag = String((d && d.tag) || ''); applyVolumes(); draw() })
+    const s = r.makeAction('speed')
+    pace = v => s.send(v).catch(() => {})
+    s.onMessage((v, { peerId }) => { get(peerId).track.add(v) })
     r.onPeerJoin(({ peerId }) => { get(peerId); hello(peerId); r.addStream(mic, { target: peerId }).catch(() => {}); draw() })
     r.onPeerStream((stream, { peerId }) => {
       const p = get(peerId)
@@ -55,7 +91,7 @@ async function enter (code) {
       applyVolumes(); draw()
     })
     r.onPeerLeave(({ peerId }) => { drop(peerId); draw() })
-    r.onError(e => { if (e.code !== 'relay-failed') console.warn('ProxLock', e.code, e.message) })
+    r.onError(e => { if (e.code !== 'relay-failed') { lastError = e.code; console.warn('ProxLock', e.code, e.message) } })
   } catch (e) {
     console.warn('ProxLock', e)
     micState = e && e.name === 'NotAllowedError' ? 'blocked' : 'ask'
@@ -78,7 +114,9 @@ function drop (id) {
 }
 async function leave () {
   const r = room
-  room = null; roomCode = ''; hello = null
+  room = null; roomCode = ''; hello = null; pace = null
+  if (stopBeacon) stopBeacon()
+  stopBeacon = null; found.clear(); icons.clear()
   Array.from(peers.keys()).forEach(drop)
   if (mic) { mic.getTracks().forEach(t => t.stop()); mic = null }
   if (micState === 'live') micState = 'ready'
@@ -97,13 +135,22 @@ async function follow () {
 function onGame (d) {
   const before = JSON.stringify(myHello())
   game = d; gameAt = Date.now()
+  readIcons()
+  if (pace && peers.size && typeof d.speed === 'number') pace(d.speed)
   applyVolumes(); applyMute()
   if (hello && JSON.stringify(myHello()) !== before) hello()
   follow()
 }
+// People who are in the room but not connected to you yet.
+function waiting () {
+  const now = Date.now(), have = new Set(Array.from(peers.values(), p => p.tag))
+  return Array.from(found).filter(([t, f]) => now - f.at < 13000 && !have.has(t)).map(([, f]) => f)
+}
+const stuck = () => waiting().some(f => Date.now() - f.first > 25000)
+const info = () => !room ? 'not in a room' : 'found ' + (waiting().length + peers.size) + ', connected ' + peers.size + (lastError ? ', last problem: ' + lastError : '')
 function tell () {
   if (!link) return
-  link.send({ mic: micState, snd: !soundBlocked, muted: muted(), room: roomCode, peers: Array.from(peers.values(), p => ({ k: p.keys, n: p.name, v: Math.round(p.vol * 100) })) })
+  link.send({ mic: micState, snd: !soundBlocked, muted: muted(), room: roomCode, info: info(), found: waiting().map(f => f.name).slice(0, 3), stuck: stuck(), peers: Array.from(peers.values(), p => ({ n: p.name, i: p.icon, v: Math.round(p.vol * 100) })) })
 }
 async function setPair (k) {
   if (!validKey(k) || k === pair) return
@@ -118,18 +165,18 @@ function draw () {
   $('micCard').hidden = micState === 'ready' || micState === 'live'
   $('blocked').hidden = micState !== 'blocked'
   $('status').textContent = !pair ? 'Not linked to Deadlock yet'
-    : room ? (peers.size ? peers.size + (peers.size === 1 ? ' other player' : ' other players') + ' in your room' : 'In the room. Waiting for other players')
+    : room ? (peers.size ? peers.size + (peers.size === 1 ? ' other player' : ' other players') + ' in your room' : waiting().length ? 'Found ' + waiting()[0].name + ', connecting...' : 'In the room. Waiting for other players')
       : !online ? 'Connecting...'
         : !alive ? 'Waiting for Deadlock'
           : micState === 'blocked' || micState === 'ask' ? 'Allow the microphone to join automatically' : 'Ready. You will join when a match starts'
   $('live').textContent = room ? (muted() ? 'Microphone muted' : 'Microphone live') : 'Microphone off'
   $('live').className = 'live' + (room && !muted() ? ' on' : '')
   $('mute').textContent = selfMute ? 'Unmute me' : 'Mute me'
-  $('note').hidden = !(room && game && game.noid)
+  $('note').hidden = !(room && !peers.size && stuck())
   $('code').textContent = roomCode ? 'Room ' + roomCode : ''
   $('peers').replaceChildren(...Array.from(peers, ([id, p]) => {
     const li = document.createElement('li'), name = document.createElement('span'), bar = document.createElement('meter'), b = document.createElement('button')
-    name.textContent = p.name || p.keys[0] || 'Player'
+    name.textContent = p.name || 'Player'
     bar.max = 100; bar.value = Math.round(p.vol * 100); bar.title = 'Volume ' + bar.value + '%'
     b.textContent = p.muted ? 'Unmute' : 'Mute'
     b.onclick = () => { p.muted = !p.muted; applyVolumes(); draw() }
@@ -179,7 +226,7 @@ async function start () {
   try { state = (await navigator.permissions.query({ name: 'microphone' })).state } catch (e) {}
   micState = state === 'granted' ? 'ready' : state === 'denied' ? 'blocked' : 'ask'
   await setPair(validKey(fromUrl) ? fromUrl : store.get('pair'))
-  setInterval(() => { follow(); applyVolumes(); playAll(); draw(); tell() }, 1000)
+  setInterval(() => { follow(); const count = sides(); assign(Array.from(peers.values()), icons, count); applyVolumes(); playAll(); draw(); tell() }, 1000)
   draw()
 }
 start()
