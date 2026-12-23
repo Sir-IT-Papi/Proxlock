@@ -1,13 +1,15 @@
 // Runs inside Deadlock. Mod -> page: URL fragment. Page -> mod: document title.
-import { openLink, randomKey } from './link.js'
+import { openLink, randomKey, validKey, hash, hex } from './link.js'
 
 const store = {
   get (k) { try { return localStorage.getItem('proxlock.' + k) } catch (e) { return null } },
   set (k, v) { try { localStorage.setItem('proxlock.' + k, v) } catch (e) {} }
 }
 let pair = store.get('pair')
-if (!pair) { pair = randomKey(); store.set('pair', pair) }
-let settings = {}
+if (!validKey(pair)) { pair = randomKey(); store.set('pair', pair) }
+let check = ''
+hash('proxlock-check|' + pair).then(h => { check = hex(h).slice(0, 4).toUpperCase() })
+let settings = {}, seenAt = 0
 try { settings = JSON.parse(store.get('settings')) || {} } catch (e) {}
 let link = null, online = 0, last = null, sentAt = 0, sentText = '', tab = null, tabAt = 0, beat = 0
 
@@ -18,7 +20,7 @@ function pump () {
 }
 function report () {
   const alive = tab && Date.now() - tabAt < 8000
-  document.title = 'PX|' + JSON.stringify({ b: ++beat, pair, online, settings, opened: Number(store.get('opened')) || 0, tab: alive ? tab : null })
+  document.title = 'PX|' + JSON.stringify({ b: ++beat, pair, check, online, settings, opened: Number(store.get('opened')) || 0, seen: Number(store.get('seen')) || 0, tab: alive ? tab : null })
 }
 function read () {
   let m
@@ -32,4 +34,4 @@ read()
 setInterval(pump, 120)
 setInterval(report, 1000)
 report()
-openLink(pair, 'game', 'tab', d => { tab = d; tabAt = Date.now() }, n => { online = n }).then(l => { link = l })
+openLink(pair, 'game', 'tab', d => { tab = d; tabAt = Date.now(); if (tabAt - seenAt > 5000) { seenAt = tabAt; store.set('seen', String(tabAt)) } }, n => { online = n }).then(l => { link = l })

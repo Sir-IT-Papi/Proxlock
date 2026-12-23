@@ -1,8 +1,9 @@
-import { openLink, validKey } from './link.js'
+import { openLink, validKey, hash, hex } from './link.js'
 import { openRoom } from './room.js'
 import { context } from './audio.js'
 import { every, sleep } from './timer.js'
 import { Track, assign } from './match.js'
+import { hero as heroInfo, loadHeroes } from './heroes.js'
 import { patchMod } from './patch.js'
 import { VERSION } from './version.js'
 
@@ -12,25 +13,39 @@ const store = {
   set (k, v) { try { localStorage.setItem('proxlock.' + k, v) } catch (e) {} }
 }
 const AUDIO = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }
-let pair = null, link = null, online = 0
+const VOICE_OFF = 15000, PAGE_OFF = 120000, NEVER_LINKED = 900000
+let pair = null, asked = null, link = null, online = 0
 let game = null, gameAt = 0            // newest message from the mod
-let room = null, roomCode = '', mic = null, busy = false
+let room = null, roomCode = '', mic = null, busy = false, ended = '', endAt = 0
 let micState = 'ask'                   // ask, ready, live, blocked
-let selfMute = false
+let cmd = null                         // { n, mute?, leave? } until the mod confirms it
+let allowTest = false, meter = null, talking = false, talkAt = 0, off = false
+const openedAt = Date.now()
 const peers = () => room ? Array.from(room.peers.values()) : []
 const icons = new Map()                // minimap icon number -> { side, track, vol, at }
 
-const clean = s => String(s || '').replace(/[\u0000-\u001f]/g, '').slice(0, 32)
+const clean = s => String(s || '').normalize('NFC').replace(/[\u0000-\u001f]/g, '').slice(0, 32)
 const isHero = h => /^[1-9]\d{0,5}$/.test(h || '')
-const gameAlive = () => !!game && Date.now() - gameAt < 15000
+const gameAlive = () => !!game && Date.now() - gameAt < VOICE_OFF
 // Mods before 1.2 don't send a version, so no version also means old.
 const oldMod = () => gameAlive() && game.ver !== VERSION
+const muted = () => cmd && 'mute' in cmd ? cmd.mute : !!(game && game.muted)
+const left = () => cmd && 'leave' in cmd ? cmd.leave : !!(game && game.left)
+
+// ---- who may sit where: one seat per player in the match, matched by name and hero ----
+const roster = () => (game && Array.isArray(game.roster) ? game.roster : []).slice(0, 24).map(x => ({ h: isHero(x && x.h) ? x.h : '', n: clean(x && x.n), s: x && x.s }))
+function seatOf (p) {
+  if (p.test) return allowTest ? 'test|' + p.id : ''
+  const n = clean(p.name), h = p.hero
+  if (!n || (n === clean(game && game.name) && h === ((game && game.hero) || ''))) return ''
+  return roster().some(x => x.n === n && x.h === h) ? h + '|' + n : ''
+}
 
 // An icon that is known to be this player gives the exact volume. Until then, use the loudest icon on
 // their team that nobody else has claimed, so you only hear them when someone it could be is near you.
 function volumeOf (p) {
   if (!game || p.muted) return 0
-  if (game.pre || p.test) return 1 // p.test: someone on the test page, who isn't in the match
+  if (game.open || p.test) return 1
   if (p.icon) { const i = icons.get(p.icon); return i ? i.vol : 0 }
   const taken = new Set(peers().map(x => x.icon))
   let v = 0
@@ -62,7 +77,6 @@ function applyVolumes () {
     if (p.rx) p.rx.volume(p.fast ? 0 : p.vol)
   }
 }
-const muted = () => selfMute || !!(game && game.muted)
 function applyMute () { if (mic) mic.getAudioTracks().forEach(t => { t.enabled = !muted() }) }
 const myHello = () => ({ hero: isHero(game && game.hero) ? game.hero : '', name: clean(game && game.name) })
 
@@ -72,9 +86,13 @@ async function enter (code) {
     mic = await navigator.mediaDevices.getUserMedia(AUDIO)
     micState = 'live'
     applyMute()
-    context().resume().catch(() => {})
+    const c = context(); c.resume().catch(() => {})
+    const an = c.createAnalyser(), src = c.createMediaStreamSource(mic), d = new Float32Array(an.fftSize)
+    src.connect(an)
+    meter = () => { an.getFloatTimeDomainData(d); let m = 0; for (const x of d) m = Math.max(m, Math.abs(x)); return m }
+    meter.stop = () => src.disconnect()
     roomCode = code
-    room = await openRoom(code, mic, myHello, changed)
+    room = await openRoom(code, mic, myHello, seatOf, changed)
     changed()
   } catch (e) {
     console.warn('ProxLock', e)
@@ -85,7 +103,7 @@ async function enter (code) {
 }
 function changed () {
   for (const p of peers()) {
-    p.name = clean(p.name); p.hero = isHero(p.hero) ? p.hero : ''
+    p.name = clean(p.name)
     if (!p.track) {
       p.track = new Track(); p.icon = 0; p.side = ''; p.muted = false
       p.onSpeed = list => { for (const x of list) if (Array.isArray(x)) p.track.add(x[1], x[0]) }
@@ -109,67 +127,170 @@ async function playAll () {
 async function leave () {
   const r = room
   room = null; roomCode = ''; icons.clear()
-  if (r) await r.close().catch(() => {})
-  if (mic) { mic.getTracks().forEach(t => t.stop()); mic = null }
+  if (mic) { mic.getTracks().forEach(t => t.stop()); mic = null } // microphone first, always
+  if (meter) { meter.stop(); meter = null }
+  talking = false
   if (micState === 'live') micState = 'ready'
+  if (r) await r.close().catch(() => {})
 }
-// The room follows the game: join when the mod names one, leave when it stops or the game closes.
+// The room follows the game: join when the mod names one, leave when it stops, the match ends or the game closes.
 async function follow () {
+  // The mod counts down after the match. The page keeps its own clock too, so voice ends even if the mod gets stuck.
+  if (game && typeof game.end === 'number') {
+    if (!endAt) endAt = Date.now() + Math.min(15, Math.max(0, game.end)) * 1000 + 1500
+    if (Date.now() > endAt) ended = game.room || ended
+  } else if (gameAlive()) { endAt = 0; if (game.room !== ended) ended = '' }
   if (busy) return
-  const alive = game && Date.now() - gameAt < 15000
-  const want = alive && /^[0-9A-F]{4}(-[0-9A-F]{4}){3}$/.test(game.room || '') ? game.room : ''
+  const code = gameAlive() && !oldMod() && !left() && /^[0-9A-F]{4}(-[0-9A-F]{4}){3}$/.test(game.room || '') ? game.room : ''
+  const want = code === ended ? '' : code
   if (want === roomCode) return
   if (room) { busy = true; await leave(); busy = false }
   if (want && micState === 'ready') await enter(want)
   draw()
 }
 function onGame (d) {
-  const before = JSON.stringify(myHello())
+  const before = JSON.stringify([myHello(), roster()])
   game = d; gameAt = Date.now()
+  if (cmd && d.ack === cmd.n) cmd = null
   readIcons()
   if (room && typeof d.speed === 'number') room.pace(d.speed)
   applyVolumes(); applyMute()
-  if (room && JSON.stringify(myHello()) !== before) room.hello()
+  if (room && JSON.stringify([myHello(), roster()]) !== before) { room.seats(); room.hello() }
   follow()
 }
 function tell () {
   if (!link) return
-  link.send({ ver: VERSION, mic: micState, snd: !soundBlocked, muted: muted(), room: roomCode, info: room ? room.info() : 'not in a room', peers: peers().map(p => ({ n: p.name, i: p.icon, v: Math.round(p.vol * 100) })) })
+  link.send({
+    ver: VERSION, mic: micState, snd: !soundBlocked, muted: muted(), room: roomCode, cmd, talking,
+    info: (room ? room.info() : 'not in a room').slice(0, 500), refused: room ? room.refused() : 0,
+    peers: peers().slice(0, 12).map(p => ({ n: p.name, i: p.icon, v: Math.round(p.vol * 100), t: !!p.talking }))
+  })
 }
+// Mute and leave are shared: the page shows the change at once and the mod confirms it.
+function command (c) { cmd = { n: hex(crypto.getRandomValues(new Uint8Array(4))), ...c }; applyMute(); follow(); draw(); tell() }
+
 async function setPair (k) {
   if (!validKey(k) || k === pair) return
-  pair = k; store.set('pair', k)
+  pair = k; asked = null; game = null; store.set('linked', k)
   if (link) link.close()
   link = await openLink(k, 'tab', 'game', onGame, n => { online = n; draw() })
 }
-
-function draw () {
-  const list = peers()
-  $('setup').hidden = !!pair
-  $('oldMod').hidden = !oldMod()
-  $('micCard').hidden = micState === 'ready' || micState === 'live'
-  $('blocked').hidden = micState !== 'blocked'
-  $('status').textContent = !pair ? 'Not linked to Deadlock yet'
-    : room ? (list.length ? list.length + (list.length === 1 ? ' other player' : ' other players') + ' in your room' : 'In the room. Waiting for other players')
-      : !online ? 'Connecting...'
-        : !gameAlive() ? 'Waiting for Deadlock'
-          : micState === 'blocked' || micState === 'ask' ? 'Allow the microphone to join automatically' : 'Ready. You will join when a match starts'
-  $('live').textContent = room ? (muted() ? 'Microphone muted' : 'Microphone live') : 'Microphone off'
-  $('live').className = 'live' + (room && !muted() ? ' on' : '')
-  $('mute').textContent = selfMute ? 'Unmute me' : 'Mute me'
-  $('code').textContent = roomCode ? 'Room ' + roomCode : ''
-  $('route').textContent = room ? room.info() : ''
-  $('peers').replaceChildren(...list.map(p => {
-    const li = document.createElement('li'), name = document.createElement('span'), bar = document.createElement('meter'), b = document.createElement('button')
-    name.textContent = (p.name || 'Player') + (p.test ? ' (test page)' : '')
-    bar.max = 100; bar.value = Math.round(p.vol * 100); bar.title = 'Volume ' + bar.value + '%'
-    b.textContent = p.muted ? 'Unmute' : 'Mute'
-    b.onclick = () => { p.muted = !p.muted; applyVolumes(); draw() }
-    li.append(name, bar, b)
-    return li
-  }))
+// A link may come from anyone, so a new game is only linked after a click on this page.
+async function askPair (k) {
+  if (!validKey(k) || k === pair) return
+  asked = k
+  $('linkCode').textContent = hex(await hash('proxlock-check|' + k)).slice(0, 4).toUpperCase()
+  draw()
 }
 
+// ---- shutting down after Deadlock closes ----
+async function shutDown () {
+  if (off) return
+  off = true
+  await leave()
+  if (link) link.close()
+  window.close()
+  await sleep(400)
+  location.replace('off.html') // the browser kept the tab, so show a page with nothing running
+}
+
+// ---- who is talking ----
+function voices () {
+  const now = Date.now()
+  if (meter && !muted() && meter() > 0.02) talkAt = now
+  talking = !!room && !muted() && now - talkAt < 350
+  for (const p of peers()) {
+    let loud = false
+    if (p.fast && p.receiver) loud = (p.receiver.getSynchronizationSources()[0]?.audioLevel || 0) > 0.008
+    else if (p.rx) loud = now - p.rx.heard < 250
+    if (loud) p.loudAt = now
+    // Only people you can hear light up. Otherwise the page would reveal enemies who are out of range.
+    p.talking = p.vol > 0 && now - (p.loudAt || 0) < 350
+    const c = cards.get(p.id); if (c) c.el.classList.toggle('talk', p.talking)
+  }
+  const me = cards.get('me'); if (me) me.el.classList.toggle('talk', talking)
+}
+
+// ---- drawing ----
+const cards = new Map()
+function node (tag, cls, parent) { const n = document.createElement(tag); if (cls) n.className = cls; if (parent) parent.append(n); return n }
+function card (id) {
+  let c = cards.get(id)
+  if (c) return c
+  const el = node('li', 'card new'), pic = node('div', 'pic', el)
+  c = { el, initials: node('span', '', pic), img: node('img', '', pic), name: node('strong', '', el), hero: node('span', 'soft', el), state: node('span', 'state', el), btn: null }
+  c.img.alt = ''; c.img.hidden = true; c.img.referrerPolicy = 'no-referrer'
+  c.img.onload = () => { c.img.hidden = false }; c.img.onerror = () => { c.img.hidden = true }
+  if (id !== 'me') { c.btn = node('button', '', el); c.btn.onclick = () => { const p = room && room.peers.get(id); if (p) { p.muted = !p.muted; applyVolumes(); draw() } } }
+  cards.set(id, c)
+  setTimeout(() => el.classList.remove('new'), 500)
+  return c
+}
+function fill (c, name, heroId, state, vol) {
+  const h = heroInfo(heroId)
+  c.name.textContent = name || 'Player'
+  c.hero.textContent = h.name || (heroId ? 'Hero ' + heroId : '')
+  c.initials.textContent = (h.name || name || '?').slice(0, 2)
+  if (h.img && c.src !== h.img) { c.src = h.img; c.img.src = h.img }
+  c.state.textContent = state
+  c.el.style.setProperty('--near', String(0.4 + 0.6 * vol))
+}
+function drawCards () {
+  const live = new Set(), groups = { friend: [], enemy: [] }
+  if (room) {
+    const me = card('me'); live.add('me'); groups.friend.push(me)
+    fill(me, (clean(game && game.name) || 'You') + ' (you)', game && game.hero, muted() ? 'Muted' : 'Mic live', 1)
+    for (const p of peers()) {
+      const c = card(p.id); live.add(p.id); (p.side === 'friend' ? groups.friend : groups.enemy).push(c)
+      fill(c, p.name + (p.test ? ' (test page)' : ''), p.hero, p.muted ? 'Muted by you' : p.vol > 0 ? 'Volume ' + Math.round(p.vol * 100) + '%' : 'Out of range', p.vol)
+      c.btn.textContent = p.muted ? 'Unmute' : 'Mute'; c.btn.setAttribute('aria-label', c.btn.textContent + ' ' + p.name)
+    }
+  }
+  for (const [id, c] of cards) if (!live.has(id)) { cards.delete(id); c.el.remove() }
+  for (const side of ['friend', 'enemy']) {
+    groups[side].forEach((c, i) => { const ul = $(side); if (ul.children[i] !== c.el) ul.insertBefore(c.el, ul.children[i] || null) })
+    $(side + 'Empty').hidden = groups[side].length > (side === 'friend' ? 1 : 0)
+  }
+}
+function details () {
+  const g = gameAlive() ? game : null
+  return ['ProxLock page ' + VERSION + ', mod ' + (g ? g.ver || 'older than 1.2' : 'not connected') + ', ' + new Date().toISOString(),
+    'Room: ' + (roomCode || 'none') + (ended ? ' (ended)' : '') + ', mic: ' + micState + (muted() ? ' muted' : ''),
+    'Link servers: ' + online + '/3', 'Voice: ' + (room ? room.info() + '. Refused ' + room.refused() : 'off'),
+    'Me: ' + (g ? (g.name || 'no name') + ', hero ' + (g.hero || '?') : '-'),
+    'Match: ' + (g ? roster().map(x => x.n + '/' + (x.h || '?') + '/' + (x.s || '?')).join(', ') || 'none' : '-'),
+    'Score: ' + (g && g.score ? g.score.join('-') : 'none') + ', open voice: ' + !!(g && g.open) + ', ending: ' + (g && typeof g.end === 'number' ? g.end + ' s' : 'no'),
+    ...peers().map(p => '  ' + p.name + ': ' + (p.side || 'unknown') + ', icon ' + (p.icon || 'not matched') + ', volume ' + Math.round(p.vol * 100) + '%, ' + (p.fast ? 'fast relay' : 'backup relay')),
+    'Icons: ' + ([...icons].map(([n, i]) => n + '/' + i.side + '/' + Math.round(i.vol * 100) + '%').join(', ') || 'none'), navigator.userAgent].join('\n')
+}
+function draw () {
+  const list = peers(), g = gameAlive() ? game : null, ending = room && g && typeof g.end === 'number'
+  $('setup').hidden = !!pair || !!asked
+  $('linkCard').hidden = !asked
+  $('oldMod').hidden = !oldMod()
+  $('micCard').hidden = micState === 'ready' || micState === 'live' || !pair
+  $('blocked').hidden = micState !== 'blocked'
+  $('status').textContent = !pair ? (asked ? 'Link to your game to start' : 'Not linked to Deadlock yet')
+    : ending ? 'Match over. Voice ends in ' + Math.max(0, Math.ceil(g.end)) + ' s'
+      : room ? (list.length ? list.length + (list.length === 1 ? ' other player' : ' other players') + ' connected' : 'In the room. Waiting for other players')
+        : !online ? 'Connecting...'
+          : !g ? 'Waiting for Deadlock'
+            : micState === 'blocked' || micState === 'ask' ? 'Allow the microphone to join automatically'
+              : left() ? 'You left voice for this match' : 'Ready. You will join when a match starts'
+  $('phase').textContent = ending ? 'Everyone can hear each other' : room && g && g.open ? 'Buying phase: everyone can hear each other' : ''
+  $('score').textContent = g && g.score ? 'Round ' + (g.score[0] + g.score[1] + (Math.max(...g.score) < 3 ? 1 : 0)) + ', ' + g.score[0] + ' - ' + g.score[1] : ''
+  $('live').textContent = room ? (muted() ? 'Microphone muted' : 'Microphone live') : 'Microphone off'
+  $('live').className = 'live' + (room && !muted() ? ' on' : '')
+  $('mute').textContent = muted() ? 'Unmute me' : 'Mute me'; $('mute').disabled = !g
+  $('leave').textContent = left() ? 'Rejoin voice' : 'Leave voice'; $('leave').hidden = !(room || left())
+  $('board').hidden = !room
+  $('refused').textContent = room && room.refused() ? room.refused() + (room.refused() === 1 ? ' connection was' : ' connections were') + ' refused because they don\'t match a player in this match.' : ''
+  $('details').textContent = $('more').open ? details() : ''
+  drawCards()
+}
+
+$('linkYes').onclick = async () => { const k = asked; await setPair(k); draw() }
+$('linkNo').onclick = () => { asked = null; draw() }
 $('allow').onclick = async () => {
   try {
     const s = await navigator.mediaDevices.getUserMedia(AUDIO)
@@ -178,7 +299,14 @@ $('allow').onclick = async () => {
   } catch (e) { micState = 'blocked' }
   draw(); follow()
 }
-$('mute').onclick = () => { selfMute = !selfMute; applyMute(); draw(); tell() }
+$('mute').onclick = () => command({ mute: !muted() })
+$('leave').onclick = () => command({ leave: !left() })
+$('allowTest').onchange = e => { allowTest = e.target.checked; if (room) room.seats(); draw() }
+$('more').ontoggle = draw
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(details()); $('copy').textContent = 'Copied' } catch (e) { $('more').open = true; draw(); getSelection().selectAllChildren($('details')); $('copy').textContent = 'Press Ctrl+C' }
+  await sleep(2500); $('copy').textContent = 'Copy details'
+}
 addEventListener('click', playAll)
 $('download').onclick = $('download2').onclick = async () => {
   try {
@@ -191,6 +319,9 @@ $('download').onclick = $('download2').onclick = async () => {
 }
 
 async function start () {
+  $('version').textContent = 'Version ' + VERSION
+  // Never run inside another website, where a click could be tricked out of someone.
+  if (window.top !== window) { $('app').hidden = true; $('framed').hidden = false; return }
   const fromUrl = new URLSearchParams(location.hash.slice(1)).get('pair')
   if (fromUrl) history.replaceState(null, '', location.pathname + location.search)
   const channel = new BroadcastChannel('proxlock')
@@ -206,13 +337,21 @@ async function start () {
       return new Promise(() => {})
     })
   })
-  channel.onmessage = e => setPair(e.data)
+  channel.onmessage = e => askPair(e.data)
   let state = store.get('mic') ? 'prompt' : 'ask'
   try { state = (await navigator.permissions.query({ name: 'microphone' })).state } catch (e) {}
   micState = state === 'granted' ? 'ready' : state === 'denied' ? 'blocked' : 'ask'
-  await setPair(validKey(fromUrl) ? fromUrl : store.get('pair'))
-  every(1000, () => { follow(); const count = sides(); assign(peers(), icons, count); applyVolumes(); playAll(); draw(); tell() })
+  await setPair(store.get('linked'))
+  await askPair(fromUrl)
+  loadHeroes(store, draw)
+  every(120, voices)
+  every(1000, () => {
+    if (off) return
+    const now = Date.now()
+    // Not while our own connection is down: then it isn't Deadlock that went away.
+    if (online && (gameAt ? now - gameAt > PAGE_OFF : !asked && pair && now - openedAt > NEVER_LINKED)) return shutDown()
+    follow(); assign(peers(), icons, sides()); applyVolumes(); playAll(); draw(); tell()
+  })
   draw()
 }
-$('version').textContent = 'Version ' + VERSION
 start()

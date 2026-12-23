@@ -55,7 +55,7 @@ export class Receiver {
     this.decoder.configure({ codec: 'opus', sampleRate: RATE, numberOfChannels: 1 })
   }
   push (seq, frames) {
-    if (seq <= this.seq && this.seq - seq < 1000) return // repeated or too late
+    if (seq <= this.seq) return // repeated or too late
     this.seq = seq
     if (this.decoder.state === 'closed') this.make()
     for (const data of frames) { this.decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: this.time, data })); this.time += 20000 }

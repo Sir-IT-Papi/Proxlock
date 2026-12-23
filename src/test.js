@@ -27,7 +27,7 @@ async function join () {
     const an = context().createAnalyser(); context().createMediaStreamSource(mic).connect(an)
     const d = new Float32Array(an.fftSize); meter = () => { an.getFloatTimeDomainData(d); return Math.max(...d.map(Math.abs)) }
     const name = clean($('name').value) || 'Tester'
-    room = await openRoom(code, mic, () => ({ name, hero: '', test: true }), () => { apply(); draw() }, $('route').value !== 'backup')
+    room = await openRoom(code, mic, () => ({ name, hero: '', test: true }), p => p.id, () => { apply(); draw() }, $('route').value !== 'backup')
     muted = false; apply()
     try { wake = await navigator.wakeLock.request('screen') } catch (e) {}
   } catch (e) {

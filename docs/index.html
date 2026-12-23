@@ -1,41 +1,65 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src https://deadlock-api.com https://*.deadlock-api.com; media-src 'self' blob:; connect-src 'self' https://api.deadlock-api.com wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884 wss://test.mosquitto.org:8081; base-uri 'none'; form-action 'none'">
 <title>ProxLock</title>
 <style>
-:root{color-scheme:dark;--bg:#0f1513;--card:#18211e;--line:#2b3834;--text:#eef4f1;--soft:#a9b9b2;--go:#8ff0c0}
+:root{color-scheme:dark;--bg:#0f1513;--card:#18211e;--line:#2b3834;--text:#eef4f1;--soft:#a9b9b2;--go:#8ff0c0;--friend:#8ff0c0;--enemy:#ff9d7a}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
-main{max-width:620px;margin:0 auto;padding:40px 20px}
-h1{font-size:28px;margin:0}h2{font-size:18px;margin:0 0 8px}p{margin:0 0 12px}.soft{color:var(--soft)}
+main{max-width:1040px;margin:0 auto;padding:28px 20px 40px}
+h1{font-size:26px;margin:0}h2{font-size:18px;margin:0 0 8px}p{margin:0 0 12px}.soft{color:var(--soft)}
 section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px;margin-top:16px}
 button{font:inherit;color:var(--text);background:#26332f;border:1px solid #42544d;border-radius:6px;padding:8px 14px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
 button.main{background:var(--go);border-color:var(--go);color:#08130e;font-weight:600}
-button:focus-visible{outline:2px solid var(--go);outline-offset:2px}
-.row{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
-#status{font-size:20px;font-weight:600}.live{color:var(--soft)}.live.on{color:#ff8a80;font-weight:600}
-ul{list-style:none;margin:12px 0 0;padding:0}ul li{display:flex;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
-ul li span{flex:1;min-width:0;overflow-wrap:anywhere}meter{width:120px}
-ol{padding-left:20px;margin:0 0 12px}code{background:#0b100e;padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
-pre{background:#0b100e;padding:12px;border-radius:6px;overflow:auto;margin:8px 0 12px}
-summary{cursor:pointer}
+button.stop{border-color:#8a4a41}
+button:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+.row{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}.left{justify-content:flex-start}
+#status{font-size:22px;font-weight:600}#score{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+.live{color:var(--soft)}.live.on{color:#ff8a80;font-weight:600}
+#board{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px;margin-top:16px}
+#board section{margin:0}#board h2{margin-bottom:16px}#board h2{color:var(--friend)}#board section+section h2{color:var(--enemy)}
+.cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:18px 12px}
+.card{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;min-width:0;--near:1}
+.card strong{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .soft,.card .state{font-size:14px;line-height:1.35}.card .state{color:var(--soft)}.card button{padding:4px 12px;margin-top:6px;font-size:14px}
+.pic{position:relative;width:104px;height:104px;border-radius:50%;background:#26332f;margin-bottom:8px;display:grid;place-items:center;opacity:var(--near);box-shadow:0 0 0 3px #33443d;transition:opacity .25s,box-shadow .12s}
+.pic span{font-size:30px;font-weight:600;color:var(--soft)}
+.pic img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover;object-position:50% 15%;background:#26332f}
+.talk .pic{box-shadow:0 0 0 4px var(--go),0 0 22px 4px #8ff0c088}
+.new{animation:join .4s ease-out}@keyframes join{from{opacity:0;transform:scale(.85)}}
+@media (prefers-reduced-motion:reduce){.new{animation:none}.pic{transition:none}}
+ol{padding-left:22px;margin:0 0 12px}code{background:#0b100e;padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{background:#0b100e;padding:12px;border-radius:6px;overflow:auto;margin:8px 0 12px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+#linkCode{font-size:26px;letter-spacing:4px;font-weight:700;font-variant-numeric:tabular-nums}
 </style>
+</head>
+<body>
 <main>
   <div class="row"><h1>ProxLock</h1><span id="version" class="soft"></span></div>
-  <p class="soft">Unofficial proximity voice chat for Deadlock. Not made or approved by Valve.</p>
-  <div id="double" hidden><section><h2>ProxLock is already open in another tab</h2><p>You can close this one.</p></section></div>
+  <p class="soft" style="margin:0">Unofficial proximity voice chat for Deadlock. Not made or approved by Valve.</p>
+  <section id="double" hidden><h2>ProxLock is already open in another tab</h2><p style="margin:0">Go back to that tab. You can close this one.</p></section>
+  <section id="framed" hidden><h2>Open ProxLock in its own tab</h2><p style="margin:0">For your safety, it doesn't run inside other websites.</p></section>
   <div id="app">
     <section>
-      <div class="row"><div id="status" role="status">Starting...</div><div id="live" class="live">Microphone off</div></div>
-      <div id="code" class="soft"></div>
-      <ul id="peers"></ul>
-      <div id="route" class="soft" style="font-size:14px;overflow-wrap:anywhere"></div>
-      <div class="row" style="margin-top:12px;justify-content:flex-start"><button id="mute">Mute me</button><button id="sound" hidden>Turn on sound</button></div>
+      <div class="row"><div id="status" role="status">Starting...</div><div id="score"></div></div>
+      <div class="row"><div id="phase" class="soft"></div><div id="live" class="live">Microphone off</div></div>
+      <div class="row left" style="margin-top:14px"><button id="mute">Mute me</button><button id="leave" class="stop" hidden>Leave voice</button><button id="sound" class="main" hidden>Turn on sound</button><button id="copy">Copy details</button></div>
+    </section>
+    <section id="linkCard" hidden>
+      <h2>Link this page to your game?</h2>
+      <p>Only do this if you just clicked "Open voice page" in Deadlock, and the game shows this code:</p>
+      <p id="linkCode"></p>
+      <p class="soft">If a website or another person sent you here, don't link. They could listen to your microphone.</p>
+      <div class="row left"><button id="linkYes" class="main">The code matches, link it</button><button id="linkNo">Don't link</button></div>
     </section>
     <section id="oldMod" hidden>
       <h2>Your mod doesn't match this page</h2>
-      <p>Close Deadlock, download the latest mod and replace <code>pak90_dir.vpk</code>. Different versions can't hear each other.</p>
+      <p>Close Deadlock, download the latest mod and replace <code>pak90_dir.vpk</code>. Voice stays off until the versions match.</p>
       <button id="download2" class="main">Download latest mod</button>
     </section>
     <section id="micCard">
@@ -44,16 +68,21 @@ summary{cursor:pointer}
       <p id="blocked" hidden>Your browser is blocking the microphone. Use the icon next to the address bar to allow it, then reload this page.</p>
       <button id="allow" class="main">Allow microphone</button>
     </section>
+    <div id="board" hidden>
+      <section><h2>Your team</h2><ul id="friend" class="cards"></ul><p id="friendEmpty" class="soft" style="margin:12px 0 0">No teammates with ProxLock yet.</p></section>
+      <section><h2>Enemy team</h2><ul id="enemy" class="cards"></ul><p id="enemyEmpty" class="soft" style="margin:0">No enemies with ProxLock yet.</p></section>
+    </div>
+    <p id="refused" class="soft" style="margin:12px 0 0"></p>
     <section id="setup">
       <h2>Install the mod</h2>
       <ol>
-        <li>Download the mod file.</li>
+        <li>Download the mod file below.</li>
         <li>Put it in <code>Deadlock/game/citadel/addons</code>. Create the lowercase <code>addons</code> folder if needed.</li>
         <li>If you have never used mods, add the three lines shown below to <code>gameinfo.gi</code>.</li>
         <li>Start Deadlock, press Escape and click "Open voice page".</li>
       </ol>
       <details><summary>Lines for gameinfo.gi</summary>
-        <p>Keep a copy of the file first. Under <code>SearchPaths</code>, add these directly above <code>Game citadel</code>:</p>
+        <p style="margin-top:8px">Keep a copy of the file first. Under <code>SearchPaths</code>, add these directly above <code>Game citadel</code>:</p>
 <pre>Game    citadel/addons
 Mod     citadel
 Write   citadel</pre>
@@ -61,14 +90,22 @@ Write   citadel</pre>
     </section>
     <section>
       <div class="row"><div><h2 style="margin:0">Mod file</h2><span class="soft">Same file for Windows and Linux</span></div><button id="download">Download mod</button></div>
-      <p id="dlError" role="alert"></p>
+      <p id="dlError" role="alert" style="margin:0"></p>
+    </section>
+    <section>
+      <details id="more"><summary>Details for testing</summary>
+        <pre id="details"></pre>
+        <label><input type="checkbox" id="allowTest"> Let devices from the test page join my room (until I close this page)</label>
+      </details>
     </section>
     <section>
       <h2>Before you use it</h2>
-      <p>All voice goes through free public relays, so other players can't see your IP address. The relays can see it. Voice is encrypted, but anyone who knows every player name in your match could work out the room code.</p>
-      <p style="margin:0">Valve has not published rules for interface mods. Use it at your own risk.</p>
+      <p>All voice goes through free public relays, so other players can't see your IP address. The relays can see it. Voice can only be decoded by the people shown on this page.</p>
+      <p>There is no sign-in. Someone who knows the names and heroes in your match could pretend to be a player who doesn't use ProxLock. If you see someone who shouldn't be there, use Leave voice.</p>
+      <p style="margin:0">Valve has not published rules for interface mods. Use it at your own risk. Hero artwork belongs to Valve and is loaded from deadlock-api.com.</p>
     </section>
   </div>
 </main>
-<script src="voice.js?v=1.2-test"></script>
+<script src="voice.js?v=1.3"></script>
+</body>
 </html>

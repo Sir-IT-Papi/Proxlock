@@ -1,13 +1,14 @@
-// ProxLock 1.2. Reads only what Deadlock's own interface shows this player.
+// ProxLock 1.3. Reads only what Deadlock's own interface shows this player.
 (function () {
   "use strict";
-  var TAG = "[ProxLock] ", VERSION = "1.2";
+  var TAG = "[ProxLock] ", VERSION = "1.3";
   var SITE = "PROXLOCK_SITE_~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~".replace(/\s+$/, "");
   var ready = SITE.indexOf("PROXLOCK_SITE_") !== 0;
   var ctx = $.GetContextPanel(), hud = ctx, cache = {}, ui = {}, bridge = null;
-  var set = { range: 10, muted: false, team: true, auto: true }, dirty = false, loaded = false;
+  var set = { range: 10, muted: false, team: true, auto: true, x: -1, y: -1 }, dirty = false, loaded = false;
   var page = null, pageAt = 0, lastTitle = "", sentHash = "", sentAt = 0, startedAt = Date.now(), autoTried = false;
-  var room = { key: "", at: 0, code: "" }, match = { id: "", at: 0 }, details = false, errors = 0, lastLog = 0;
+  var room = { key: "", at: 0, code: "", gone: 0 }, end = { at: 0, off: 0 }, leftKey = "", ack = "";
+  var last = {}, drag = null, details = false, errors = 0, lastLog = 0;
 
   function ok(p) { try { return !!p && (typeof p.IsValid !== "function" || p.IsValid()); } catch (e) { return false; } }
   function has(p, c) { try { return ok(p) && p.BHasClass(c); } catch (e) { return false; } }
@@ -141,7 +142,7 @@
     return H.map(function (x) { return ("0000000" + (x >>> 0).toString(16)).slice(-8); }).join("");
   }
   function readPlayers() {
-    var bar = game("TopBar"), out = { names: [], me: "", hero: "", heroes: {} }, mine = "";
+    var bar = game("TopBar"), out = { list: [], me: "", hero: "", heroes: {} }, mine = "";
     ["TeamFriendly", "TeamEnemy"].forEach(function (id) {
       var team = null, box = null;
       try { team = bar && bar.FindChildTraverse(id); box = team && team.FindChildTraverse("PlayersContainer"); } catch (e) {}
@@ -150,44 +151,55 @@
         if (!n || n === "#" || n === "...") return;
         try { h = prop(p.FindChildTraverse("HeroBadge"), "heroid"); } catch (e) {}
         if (!/^[1-9]\d*$/.test(h)) h = "";
-        out.names.push(n);
-        if (h) out.heroes[h] = id;
+        out.list.push({ n: n, h: h, s: id });
         if (["IsLocalPlayer", "LocalPlayer", "localPlayer", "is_local_player", "isLocalPlayer", "local_player", "localplayer"].some(function (c) { return has(p, c); })) {
           out.me = n; out.hero = h; mine = id;
         }
       });
     });
     // The two top bar sides are fixed teams, so work out which one is yours.
-    Object.keys(out.heroes).forEach(function (h) { out.heroes[h] = !mine ? "" : out.heroes[h] === mine ? "friend" : "enemy"; });
+    out.list.forEach(function (x) { x.s = !mine ? "" : x.s === mine ? "friend" : "enemy"; if (x.h) out.heroes[x.h] = x.s; });
     return out;
   }
-  // Room = match ID (when the interface shows one) + every player name. Same match, same code, no typing.
+  // Room = every player name with their hero. Same match, same code, no typing.
   // The list must stay unchanged for 5 seconds first, so nobody joins while players are still loading.
-  function updateRoom(names, matchId) {
-    if (names.length < 2) { room.key = ""; room.code = ""; return ""; }
-    var key = "proxlock|2|" + matchId + "|" + names.map(function (n) { return n.normalize("NFC"); }).sort().join("\n");
-    if (key !== room.key) { room.key = key; room.at = now(); room.code = ""; }
-    if (!room.code) {
-      if (now() - room.at < 5000) return "";
+  function updateRoom(list) {
+    if (list.length < 2) {
+      // The top bar can blink for a moment. A real exit from the match is handled by the Hideout check.
+      if (!room.gone) room.gone = now();
+      if (now() - room.gone > 3000) { room.key = ""; room.code = ""; }
+      return room.code;
+    }
+    room.gone = 0;
+    var key = "proxlock|3|" + list.map(function (x) { return x.n.normalize("NFC") + "|" + x.h; }).sort().join("\n");
+    if (key !== room.key) { room.key = key; room.at = now(); room.next = true; }
+    if (room.next && now() - room.at >= 5000) {
       var h = sha256(key).toUpperCase();
       room.code = h.slice(0, 4) + "-" + h.slice(4, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16);
-      log("room ready: " + room.code);
+      room.next = false; log("room ready: " + room.code);
     }
     return room.code;
   }
-  // Only a number that the interface labels as a match counts, so both PCs can't pick up different numbers.
-  function findMatchId() {
-    var stack = [{ p: findRoot(), d: 0 }], seen = 0;
-    while (stack.length && seen < 15000) {
-      var it = stack.pop(); seen++;
-      if (it.p === ui.box) continue;
-      var t = text(it.p), m = /(?:^|\D)(\d{7,12})(?!\d)/.exec(t);
-      if (m && /match/i.test(t + " " + (it.p.id || ""))) return m[1];
-      if (it.d < 30) kids(it.p).forEach(function (k) { stack.push({ p: k, d: it.d + 1 }); });
+  // Street Brawl is first to 3. The dots at the top get a class such as "leftscore2" on a panel above them.
+  function readScore() {
+    var dots = game("StretBrawlContainer"), out = [0, 0], brawl = false;
+    for (var p = dots; ok(p); p = p.GetParent()) {
+      if (has(p, "gamemode_streetbrawl") || has(p, "gStreetBrawl")) brawl = true;
+      for (var i = 1; i <= 3; i++) { if (has(p, "leftscore" + i)) out[0] = i; if (has(p, "rightscore" + i)) out[1] = i; }
     }
-    return "";
+    return brawl || out[0] || out[1] ? out : null;
   }
-
+  // Returns seconds left once the match is over, or null while it is running.
+  function countdown(score, over) {
+    if (!(over || (score && Math.max(score[0], score[1]) >= 3))) {
+      if (end.at && !end.off) end.off = now();
+      if (end.off && now() - end.off > 3000) end = { at: 0, off: 0 };
+      return end.at && end.off ? Math.max(0, 15 - (now() - end.at) / 1000) : null;
+    }
+    end.off = 0;
+    if (!end.at) { end.at = now(); log("match over, voice ends in 15 seconds"); }
+    return Math.max(0, 15 - (now() - end.at) / 1000);
+  }
 
   // ---- link to the voice page: a tiny web page inside the game passes messages both ways ----
   function startBridge() {
@@ -210,9 +222,17 @@
     if (!loaded) {
       loaded = true;
       var saved = page.settings || {};
-      ["range", "muted", "team", "auto"].forEach(function (k) { if (typeof saved[k] === typeof set[k]) set[k] = saved[k]; });
+      ["range", "muted", "team", "auto", "x", "y"].forEach(function (k) { if (typeof saved[k] === typeof set[k]) set[k] = saved[k]; });
       set.range = Math.max(3, Math.min(100, Math.round(set.range)));
     }
+  }
+  // Mute and leave can also be pressed on the voice page. Each press has its own number and is used once.
+  function runCommand() {
+    var t = tab(), c = t && t.cmd;
+    if (!c || !c.n || c.n === ack) return;
+    ack = c.n;
+    if (typeof c.mute === "boolean") { set.muted = c.mute; dirty = true; }
+    if (typeof c.leave === "boolean") leftKey = c.leave ? room.code : "";
   }
   function linkUp() { return page && now() - pageAt < 8000; }
   function tab() { return linkUp() ? page.tab : null; }
@@ -244,11 +264,78 @@
     b.SetPanelEvent("onactivate", fn);
     return l;
   }
+  // The game moves an invisible panel along with the mouse. The window follows it.
+  function startDrag(source, info) {
+    var host = ui.parent, at = where(ui.box), home = where(host), scale = Number(host.actualuiscale_x) || 1;
+    if (!at || !home) return false;
+    stopDrag();
+    var proxy = make("Panel", host, "ProxLockDrag", { width: "4px", height: "4px", opacity: "0" });
+    proxy.hittest = false;
+    info.displayPanel = proxy; info.offsetX = 0; info.offsetY = 0;
+    drag = { proxy: proxy, x: (at.x - home.x) / scale, y: (at.y - home.y) / scale, home: home, scale: scale, from: null };
+    $.Schedule(0.02, dragStep);
+    return true;
+  }
+  function where(p) {
+    try { var w = p.GetPositionWithinWindow(), x = Number(w.x), y = Number(w.y); return Math.abs(x) < 1e7 && Math.abs(y) < 1e7 ? { x: x, y: y } : null; } catch (e) { return null; }
+  }
+  function dragStep() {
+    if (!drag || !ok(drag.proxy) || !ok(ui.box)) { stopDrag(); return; }
+    var p = where(drag.proxy);
+    if (p && !(Math.abs(p.x - drag.home.x) < 0.5 && Math.abs(p.y - drag.home.y) < 0.5)) {
+      if (!drag.from) drag.from = p;
+      else { set.x = drag.x + (p.x - drag.from.x) / drag.scale; set.y = drag.y + (p.y - drag.from.y) / drag.scale; position(); }
+    }
+    $.Schedule(0.02, dragStep);
+  }
+  function stopDrag() {
+    if (!drag) return;
+    if (ok(drag.proxy)) drag.proxy.DeleteAsync(0);
+    drag = null; dirty = true;
+  }
+  // Keeps the window on the screen, even after a change of resolution.
+  function position() {
+    if (set.x < 0 && set.y < 0) return;
+    var scale = Number(ui.parent.actualuiscale_x) || 1, w = Number(ui.parent.actuallayoutwidth) / scale, h = Number(ui.parent.actuallayoutheight) / scale;
+    if (!(w > 100 && h > 100)) return;
+    set.x = Math.round(Math.max(0, Math.min(w - 460, set.x))); set.y = Math.round(Math.max(0, Math.min(h - 120, set.y)));
+    var spot = set.x + "px " + set.y + "px 0px";
+    [ui.box, ui.pill].forEach(function (p) {
+      if (!ok(p)) return;
+      p.style.horizontalAlign = "left"; p.style.verticalAlign = "top"; p.style.marginRight = "0px"; p.style.marginTop = "0px"; p.style.position = spot;
+    });
+  }
+  function resetPosition() {
+    set.x = set.y = -1; dirty = true;
+    [ui.box, ui.pill].forEach(function (p) { if (ok(p)) p.DeleteAsync(0); });
+  }
+  // This menu can refuse the direct copy command, so copy through a text box as well.
+  function copyDetails() {
+    var t = report(), done = false;
+    try { done = $.DispatchEvent("CopyStringToClipboard", t, t) !== false; } catch (e) {}
+    if (!done) try {
+      if (!ok(ui.entry)) ui.entry = make("TextEntry", ui.menu, "ProxCopyBox", { width: "100%", height: "28px", fontSize: "12px", marginTop: "6px" });
+      ui.entry.text = t.replace(/\n/g, " | "); ui.entry.SetFocus(); ui.entry.SelectAll();
+      done = $.DispatchEvent("TextEntryCopyToClipboard", ui.entry) !== false;
+    } catch (e) { log("copy: " + e); }
+    ui.copy.text = done ? "Copied" : "Press Ctrl+C";
+    log(t);
+    $.Schedule(2.5, function () { if (ok(ui.copy)) ui.copy.text = "Copy details"; });
+  }
   function change(fn) { return function () { fn(); dirty = true; tick2(); }; }
   function label(parent, style) { style.whiteSpace = "normal"; return make("Label", parent, "", style); }
   function build(parent) {
     ui.box = make("Panel", parent, "ProxLock", { flowChildren: "down", width: "430px", padding: "12px", backgroundColor: "#101614ee", horizontalAlign: "right", verticalAlign: "center", marginRight: "24px", zIndex: "900" });
-    label(ui.box, { color: "#8ff0c0", fontSize: "20px" }).text = "ProxLock " + VERSION;
+    ui.bar = make("Panel", ui.box, "ProxDrag", { flowChildren: "right", width: "100%", backgroundColor: "#ffffff0a", padding: "2px 6px" });
+    ui.bar.hittest = true;
+    label(ui.bar, { color: "#8ff0c0", fontSize: "20px" }).text = "ProxLock " + VERSION;
+    ui.hint = label(ui.bar, { color: "#a9b9b2", fontSize: "13px", marginLeft: "12px", marginTop: "6px" });
+    ui.hint.text = "Drag here to move";
+    try {
+      ui.bar.SetDraggable(true);
+      $.RegisterEventHandler("DragStart", ui.bar, startDrag);
+      $.RegisterEventHandler("DragEnd", ui.bar, function () { stopDrag(); return true; });
+    } catch (e) { ui.hint.text = ""; log("window can't be moved: " + e); }
     ui.status = label(ui.box, { color: "#ffffff", fontSize: "17px", width: "100%", marginTop: "4px" });
     ui.list = label(ui.box, { color: "#c8d6d0", fontSize: "15px", width: "100%", marginTop: "4px" });
     ui.menu = make("Panel", ui.box, "", { flowChildren: "down", marginTop: "8px" });
@@ -257,12 +344,17 @@
     ui.rowC = make("Panel", ui.menu, "", { flowChildren: "right" });
     button(ui.rowA, "ProxOpen", "Open voice page", openPage);
     ui.mute = button(ui.rowA, "ProxMute", "", change(function () { set.muted = !set.muted; }));
+    ui.leave = button(ui.rowA, "ProxLeave", "", change(function () { leftKey = leftKey ? "" : room.code; }));
     button(ui.rowB, "ProxLess", "Range -", change(function () { set.range = Math.max(3, set.range - (set.range > 20 ? 5 : 1)); }));
     button(ui.rowB, "ProxMore", "Range +", change(function () { set.range = Math.min(100, set.range + (set.range >= 20 ? 5 : 1)); }));
     ui.range = label(ui.rowB, { color: "#ffffff", fontSize: "15px", marginTop: "5px" });
     ui.team = button(ui.rowC, "ProxTeam", "", change(function () { set.team = !set.team; }));
     ui.auto = button(ui.rowC, "ProxAuto", "", change(function () { set.auto = !set.auto; }));
     button(ui.rowC, "ProxDetails", "Details", function () { details = !details; });
+    ui.rowC.style.marginBottom = "6px";
+    ui.rowD = make("Panel", ui.menu, "", { flowChildren: "right" });
+    ui.copy = button(ui.rowD, "ProxCopy", "Copy details", copyDetails);
+    button(ui.rowD, "ProxReset", "Reset position", resetPosition);
     ui.details = label(ui.box, { color: "#a9b9b2", fontSize: "13px", width: "100%", marginTop: "8px" });
     ui.pill = make("Label", hud, "ProxLockPill", { fontSize: "15px", padding: "4px 10px", backgroundColor: "#101614cc", horizontalAlign: "right", verticalAlign: "top", marginTop: "150px", marginRight: "24px", zIndex: "890" });
   }
@@ -273,19 +365,24 @@
       cache = {}; build(want);
     } else if (ui.parent !== want) ui.box.SetParent(want);
     ui.parent = want;
+    if (!drag) position();
+    ui.hint.visible = open;
     ui.box.visible = open || board;
     ui.menu.visible = open;
     ui.details.visible = details && (open || board);
   }
-  function status(code, away) {
-    var t = tab();
+  function status(code, away, left) {
+    var t = tab(), st = ui.state || {};
     if (!ready) return ["Download the mod from your ProxLock page. This copy has no address in it.", "#ff8a80"];
     if (!linkUp()) return [now() - startedAt < 20000 ? "Connecting..." : "Can't reach the ProxLock page", "#ffd75e"];
+    if (!t && page.opened && now() - page.opened < 300000) return ["Voice page opened. If it asks, the code is " + (page.check || "..."), "#ffd75e"];
     if (!t) return ["Voice page is not open. Press Escape, then Open voice page", "#ffd75e"];
     if (t.ver !== VERSION) return ["Versions differ: download the latest mod from the voice page", "#ff8a80"];
     if (t.mic === "ask" || t.mic === "blocked") return ["Allow the microphone on the voice page", "#ffd75e"];
+    if (leftKey) return ["You left voice for this match", "#c8d6d0"];
+    if (t.room && left !== null) return ["Match over, voice ends in " + Math.ceil(left) + " s", "#ffd75e"];
     if (t.room && t.snd === false) return ["Click once on the voice page to turn on sound", "#ffd75e"];
-    if (t.room) return [(t.peers.length ? t.peers.length + " in proximity room" : "In room, nobody else yet") + (t.muted ? ", mic muted" : ", mic live"), t.muted ? "#c8d6d0" : "#8ff0c0"];
+    if (t.room) return [(t.peers.length ? t.peers.length + " in proximity room" : "In room, nobody else yet") + (st.open ? ", everyone can hear" : "") + (t.muted ? ", mic muted" : ", mic live"), t.muted ? "#c8d6d0" : "#8ff0c0"];
     return [away || !code ? "Ready, waiting for a match" : "Joining room...", "#c8d6d0"];
   }
 
@@ -296,45 +393,57 @@
     place(esc, open, !away && hudHas(["gScoreboardOpen"]));
     startBridge();
 
-    var who = away || over ? { names: [], me: "", hero: "" } : readPlayers();
-    if (who.names.length < 2) { match.id = ""; match.at = 0; }
-    else if (!match.id && now() - match.at > 10000) { match.at = now(); match.id = findMatchId(); }
-    var code = updateRoom(who.names, match.id), m = code ? readMap() : null, round = function (x) { return Math.round(x * 100) / 100; };
+    var who = away ? { list: [], me: "", hero: "", heroes: {} } : readPlayers(), round = function (x) { return Math.round(x * 100) / 100; };
+    if (away) { room = { key: "", at: 0, code: "", gone: 0 }; end = { at: 0, off: 0 }; leftKey = ""; }
+    var score = away ? null : readScore(), left = away ? null : countdown(score, over);
+    // Once the match is over the room can't change any more. It only runs out.
+    var code = left !== null ? room.code : updateRoom(who.list);
+    runCommand();
+    if (leftKey && leftKey !== room.code) leftKey = "";
+    var m = code && left === null ? readMap() : null;
     ui.state = {
-      ver: VERSION, room: code, muted: set.muted, hero: who.hero, name: who.me, heroes: who.heroes,
+      ver: VERSION, room: left === 0 || leftKey ? "" : code, left: !!leftKey, muted: set.muted, ack: ack, hero: who.hero, name: who.me, heroes: who.heroes, roster: who.list,
       speed: m && m.mySpeed !== null ? round(m.mySpeed) : null,
       icons: m && m.me ? m.others.map(function (o) { return { n: o.n, t: o.team, v: Math.round(o.vol * 20) / 20, s: o.speed === null ? null : round(o.speed) }; }) : [],
-      pre: hudHas(["GameStatePreGame", "GameStatePreGameWait", "PreGameHeroDraft"])
+      score: score, end: code && left !== null ? Math.ceil(left) : null,
+      // Everyone hears everyone before the match, in every buying phase and in the last 15 seconds.
+      open: left !== null || hudHas(["GameStatePreGame", "GameStatePreGameWait", "PreGameHeroDraft", "StreetBrawlBuyPhase"])
     };
+    last = { m: m, code: code, who: who, score: score, left: left };
     send(ui.state, false);
 
     // Once per Deadlock start, and only in the Hideout, so it never interrupts a match.
     if (loaded && away && set.auto && !autoTried && linkUp() && !page.tab && now() - startedAt > 15000) {
       autoTried = true;
-      if (page.opened && now() - page.opened > 1800000) openPage();
+      // The last opening must have worked, so a page that never links isn't opened again and again.
+      if (page.opened && page.seen > page.opened) openPage();
     }
 
-    var st = status(code, away), t = tab();
+    var st = status(code, away, left), t = tab();
     ui.status.text = st[0]; ui.status.style.color = st[1];
-    ui.pill.text = "ProxLock: " + st[0]; ui.pill.style.color = st[1];
+    ui.pill.text = "ProxLock " + VERSION + ": " + st[0]; ui.pill.style.color = st[1];
     ui.pill.visible = !ui.box.visible && !over;
-    ui.list.text = t && t.room ? t.peers.slice(0, 11).map(function (p) { return (p.n || "Player") + "   " + p.v + "%"; }).join("\n") : "";
+    ui.list.text = t && t.room ? t.peers.slice(0, 11).map(function (p) { return (p.n || "Player") + "   " + p.v + "%" + (p.t ? "   talking" : ""); }).join("\n") : "";
+    ui.leave.text = leftKey ? "Rejoin voice" : "Leave voice";
     ui.mute.text = set.muted ? "Unmute mic" : "Mute mic";
     ui.range.text = set.range + "% of map";
     ui.team.text = "Teammates: " + (set.team ? "on" : "off");
     ui.auto.text = "Auto-open: " + (set.auto ? "on" : "off");
-    if (details) {
-      var L = ["Room: " + (code || "none") + "   Match ID: " + (match.id || "not readable") + "   Brokers: " + (linkUp() ? page.online : 0),
-        "Names: " + who.names.slice().sort().join(", "),
-        "Me: " + (who.me || "name not found") + "   hero " + (who.hero || "?") + "   " + (m && m.me ? (m.me.x * 100).toFixed(1) + ", " + (m.me.y * 100).toFixed(1) : "no position"),
-        "Connection: " + (t && t.info || "none")];
-      if (m && m.me) m.others.sort(function (a, b) { return a.dist - b.dist; }).slice(0, 7).forEach(function (o) {
-        var owner = t && t.room ? t.peers.filter(function (p) { return p.i === o.n; })[0] : null;
-        L.push((o.team || "unknown") + " icon " + o.n + ": " + o.dist.toFixed(1) + "% away, vol " + Math.round(o.vol * 100) + "%" + (owner ? " = " + owner.n : ""));
-      });
-      ui.details.text = L.join("\n");
-      if (now() - lastLog > 10000) { lastLog = now(); log(L.join(" | ")); }
-    }
+    if (details) ui.details.text = report();
+    if (now() - lastLog > 10000 && code) { lastLog = now(); log(report().replace(/\n/g, " | ")); }
+  }
+  function report() {
+    var t = tab(), m = last.m, who = last.who || { list: [] };
+    var L = ["ProxLock mod " + VERSION + ", page " + (t ? t.ver : "not connected") + ", link code " + (linkUp() ? page.check : "?") + ", servers " + (linkUp() ? page.online : 0) + "/3",
+      "Room: " + (last.code || "none") + "   Score: " + (last.score ? last.score.join("-") : "none") + "   Open voice: " + !!(ui.state && ui.state.open) + "   Ending: " + (last.left === null || last.left === undefined ? "no" : Math.ceil(last.left) + " s"),
+      "Players: " + who.list.map(function (x) { return x.n + "/" + (x.h || "?") + "/" + (x.s || "?"); }).join(", "),
+      "Me: " + (who.me || "name not found") + "   hero " + (who.hero || "?") + "   " + (m && m.me ? (m.me.x * 100).toFixed(1) + ", " + (m.me.y * 100).toFixed(1) : "no position") + "   range " + set.range + "%",
+      "Voice: " + (t && t.info || "none") + (t && t.refused ? "   refused " + t.refused : "")];
+    if (m && m.me) m.others.slice().sort(function (a, b) { return a.dist - b.dist; }).slice(0, 7).forEach(function (o) {
+      var owner = t && t.room ? t.peers.filter(function (p) { return p.i === o.n; })[0] : null;
+      L.push((o.team || "unknown") + " icon " + o.n + ": " + o.dist.toFixed(1) + "% away, vol " + Math.round(o.vol * 100) + "%" + (owner ? " = " + owner.n : ""));
+    });
+    return L.join("\n");
   }
   function tick() {
     try { tick2(); } catch (e) { if (errors++ < 10) log("error: " + e + " " + (e && e.stack || "")); }

@@ -1,7 +1,9 @@
 // One match room. Everything between players goes through a relay, so nobody sees another player's IP address.
 //  - Public MQTT relays: finding each other, small messages, and backup voice. Always on.
 //  - Open Relay (TURN): faster voice. Used for a player as soon as it connects.
+// Every message is signed. Voice can only be decoded by players who hold a seat, and seat holders are always shown.
 import { BROKERS, connect, enc, dec, hash, hex, local, randomKey } from './link.js'
+import { b64, unb64, identity, join, openIdentity, roomKey, seal, text, unseal, voiceKey } from './crypto.js'
 import { every, sleep } from './timer.js'
 import { sender, supported, Receiver } from './audio.js'
 
@@ -21,64 +23,91 @@ export const cleanSdp = sdp => sdp.split('\r\n')
   .map(l => l.replace(/ raddr \S+ rport \d+/, ' raddr 0.0.0.0 rport 0')).join('\r\n')
 const relayOnly = sdp => !/^a=candidate:(?!.* typ relay )/m.test(sdp)
 
-const TAG = /^[0-9a-f]{16}$/, GONE = 14000, RETRY = [0, 20000, 60000]
+const TAG = /^[0-9a-f]{16}$/, GONE = 14000, RETRY = [0, 20000, 60000], MAX_WAITING = 12
 
-export async function openRoom (code, mic, me, onChange, fast = true) {
-  const tag = randomKey().slice(0, 16)
-  const key = await crypto.subtle.importKey('raw', await hash('proxlock2-key|' + code), 'AES-GCM', false, ['encrypt', 'decrypt'])
-  const base = 'proxlock2/' + hex(await hash('proxlock2-room|' + code)).slice(0, 32) + '/'
+// me() -> { name, hero }. seatOf(claim) -> the seat a player may take, or '' to refuse them.
+export async function openRoom (code, mic, me, seatOf, onChange, fast = true) {
+  const self = await identity(), tag = self.tag, key = await roomKey(code)
+  const base = 'proxlock3/' + hex(await hash('proxlock3-room|' + code)).slice(0, 32) + '/'
   const servers = fast ? await relayServers() : []
-  const peers = new Map(), seen = new Set(), rtt = BROKERS.map(() => null)
-  let closed = false, seq = 0, stopVoice = null, speeds = [], fastRelay = servers.length ? 'not connected' : 'off'
+  const known = new Map()              // everyone who said hello, seated or not
+  const peers = new Map()              // seat holders only
+  const history = new Map()            // tag -> message numbers already used, kept so old messages can't be replayed
+  const rtt = BROKERS.map(() => null), sent = new Map()
+  let closed = false, count = 0, seq = 0, stopVoice = null, speeds = [], fastRelay = servers.length ? 'not connected' : 'off'
+  let voice = null, voiceId = 0
 
-  async function seal (body) {
-    const iv = crypto.getRandomValues(new Uint8Array(12)), data = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, body))
-    const out = new Uint8Array(12 + data.length); out.set(iv); out.set(data, 12)
-    return out
-  }
   const up = () => clients.map((c, i) => c.connected ? i : -1).filter(i => i >= 0)
   async function say (m, only) {
-    const n = randomKey().slice(0, 12), at = Date.now()
-    for (const i of only || up()) if (clients[i].connected) clients[i].publish(base + 'c', await seal(enc.encode(JSON.stringify({ ...m, from: tag, n, at, b: i }))))
+    const q = ++count, p = JSON.stringify({ ...m, from: tag, q }), s = b64(await self.sign(text(p)))
+    sent.set(q, Date.now()); if (sent.size > 50) sent.delete(sent.keys().next().value)
+    for (const i of only || up()) if (clients[i].connected) clients[i].publish(base + 'c', await seal(key, text(JSON.stringify({ p, s, b: i }))))
   }
-  const hello = () => say({ k: 'hi', ...me(), up: up() })
+  const have = () => Object.fromEntries([...peers.values()].filter(p => p.voice.size).map(p => [p.id, Math.max(...p.voice.keys())]))
+  const hello = () => say({ k: 'hi', ...me(), sp: self.signPub, dp: self.dhPub, up: up(), have: have() })
 
   const clients = BROKERS.map((url, i) => {
     const c = connect(url)
     c.on('connect', () => { c.subscribe([base + 'c', base + 'v']); if (!closed) hello() })
     c.on('message', async (topic, data) => {
+      if (closed || data.length > 20000) return
       try {
-        const raw = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(0, 12) }, key, data.slice(12)))
-        if (closed) return
-        if (topic.endsWith('v')) return hear(raw)
-        const m = JSON.parse(dec.decode(raw))
-        if (m.from === tag) { if (m.b === i) rtt[i] = Date.now() - m.at; return }
-        if (!TAG.test(m.from) || seen.has(m.from + m.n)) return
-        seen.add(m.from + m.n); if (seen.size > 3000) seen.delete(seen.values().next().value)
-        await handle(m)
+        if (topic.endsWith('v')) return await hear(new Uint8Array(data))
+        const { p: body, s, b } = JSON.parse(dec.decode(await unseal(key, data))), m = JSON.parse(body)
+        if (m.from === tag) { if (b === i && sent.has(m.q)) rtt[i] = Date.now() - sent.get(m.q); return }
+        if (!TAG.test(m.from) || !fresh(m.from, m.q, true)) return
+        let p = known.get(m.from)
+        const check = p ? p.verify : m.k === 'hi' ? await openIdentity(m.from, m.sp) : null
+        if (!check || !await check(unb64(s), text(body)) || closed || !fresh(m.from, m.q)) return
+        p = known.get(m.from)
+        if (!p) p = await meet(m, check)
+        if (p) await handle(p, m)
       } catch (e) {}
     })
     return c
   })
-
-  function peer (id) {
-    let p = peers.get(id)
-    if (!p && peers.size < 24) {
-      peers.set(id, p = { id, name: '', hero: '', up: [], at: Date.now(), first: Date.now(), rx: supported() ? new Receiver() : null, pc: null, fast: false, el: null, tries: 0, tryAt: 0, vol: 0 })
-      hello(); onChange()
+  // Each message number counts once. Slightly late ones are fine, because relays differ in speed.
+  function fresh (id, q, peek) {
+    if (!Number.isInteger(q) || q < 1) return false
+    const h = history.get(id) || { max: 0, seen: new Set(), left: false }
+    if (h.left || q <= h.max - 200 || h.seen.has(q)) return false
+    if (peek) return true
+    h.seen.add(q); h.max = Math.max(h.max, q)
+    if (h.seen.size > 400) for (const x of h.seen) if (x <= h.max - 200) h.seen.delete(x)
+    history.set(id, h); if (history.size > 500) history.delete(history.keys().next().value)
+    return true
+  }
+  async function meet (m, verify) {
+    if (known.size - peers.size >= MAX_WAITING) {
+      const old = [...known.values()].filter(p => !p.seat)[0]
+      if (old) known.delete(old.id)
     }
+    const p = { id: m.from, verify, pair: await self.pairKey(m.dp), name: '', hero: '', test: false, up: [], have: {}, seat: '', at: Date.now(), first: Date.now(), voice: new Map(), rx: null, pc: null, fast: false, el: null, tries: 0, tryAt: 0, keyAt: 0, vol: 0 }
+    known.set(p.id, p)
     return p
   }
-  async function handle (m) {
-    if (m.k === 'bye') return drop(m.from)
-    const p = peer(m.from)
-    if (!p) return
+
+  async function handle (p, m) {
     p.at = Date.now()
-    if (m.k === 'hi') { p.name = m.name; p.hero = m.hero; p.test = m.test === true; p.up = Array.isArray(m.up) ? m.up : []; onChange() }
-    if (m.k === 'sp' && Array.isArray(m.v)) p.onSpeed && p.onSpeed(m.v.slice(0, 12))
-    if (m.to !== tag || typeof m.sdp !== 'string' || !relayOnly(m.sdp) || !servers.length) return
+    if (m.k === 'bye') { const h = history.get(p.id); if (h) h.left = true; return forget(p) }
+    if (m.k === 'hi') {
+      const isNew = !p.name
+      p.name = String(m.name || ''); p.hero = String(m.hero || ''); p.test = m.test === true
+      p.up = Array.isArray(m.up) ? m.up : []; p.have = m.have && typeof m.have === 'object' ? m.have : {}
+      seats(); if (isNew) hello()
+      return
+    }
+    if (!p.seat) return
+    if (m.k === 'sp' && Array.isArray(m.v)) return p.onSpeed && p.onSpeed(m.v.slice(0, 12))
+    if (m.to !== tag) return
+    if (m.k === 'vk') {
+      const id = m.id, raw = await unseal(p.pair, unb64(m.box))
+      if (Number.isInteger(id) && raw.length === 32) { p.voice.set(id, await voiceKey(raw)); if (p.voice.size > 2) p.voice.delete(Math.min(...p.voice.keys())) }
+      return
+    }
+    if (typeof m.sdp !== 'string' || !relayOnly(m.sdp) || !servers.length) return
     if (m.k === 'offer') {
-      const pc = fresh(p, m.id)
+      const pc = dial(p, m.id)
       await pc.setRemoteDescription({ type: 'offer', sdp: m.sdp })
       await pc.setLocalDescription(await pc.createAnswer())
       const sdp = await gathered(pc)
@@ -87,13 +116,53 @@ export async function openRoom (code, mic, me, onChange, fast = true) {
     if (m.k === 'answer' && p.pc && p.callId === m.id && p.pc.signalingState === 'have-local-offer') await p.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp })
   }
 
+  // ---- seats: one person per player in the match, first come first served ----
+  function seats () {
+    let changed = false
+    for (const p of [...peers.values()]) if (seatOf(p) !== p.seat) { stand(p); changed = true }
+    const taken = new Set([...peers.values()].map(p => p.seat))
+    for (const p of [...known.values()].sort((a, b) => a.first - b.first)) {
+      if (p.seat || !p.name) continue
+      const s = seatOf(p)
+      if (!s || taken.has(s)) continue
+      taken.add(s); p.seat = s; p.tries = 0; p.tryAt = 0; p.sat = Date.now()
+      p.rx = supported() ? new Receiver() : null
+      peers.set(p.id, p); shareKey(p); changed = true
+    }
+    if (changed) onChange()
+  }
+  function stand (p) {
+    peers.delete(p.id); p.seat = ''; p.fast = false; p.voice.clear()
+    if (p.pc) p.pc.close()
+    if (p.rx) p.rx.close()
+    if (p.el) { p.el.pause(); p.el.srcObject = null }
+    p.pc = p.rx = p.el = null
+    newVoiceKey() // whoever left can't decode what is said next
+  }
+  function forget (p) { known.delete(p.id); if (p.seat) { stand(p); onChange() } }
+
+  // ---- voice key: made by the speaker, given to each seat holder separately ----
+  async function newVoiceKey () {
+    const raw = crypto.getRandomValues(new Uint8Array(32)), id = voiceId = voiceId % 250 + 1
+    const k = await voiceKey(raw)
+    if (id !== voiceId) return
+    voice = { id, raw, key: k }
+    for (const p of peers.values()) shareKey(p)
+  }
+  async function shareKey (p) {
+    if (!voice || !p.seat) return
+    p.keyAt = Date.now()
+    const v = voice
+    say({ k: 'vk', to: p.id, id: v.id, box: b64(await seal(p.pair, v.raw)) })
+  }
+
   // ---- faster voice through Open Relay ----
-  function fresh (p, id) {
+  function dial (p, id) {
     if (p.pc) p.pc.close()
     p.fast = false; p.callId = id
     const pc = p.pc = new RTCPeerConnection({ iceServers: servers, iceTransportPolicy: 'relay' })
     mic.getAudioTracks().forEach(t => pc.addTrack(t, mic))
-    pc.ontrack = e => { p.el = p.el || new Audio(); p.el.autoplay = true; p.el.volume = 0; p.el.srcObject = e.streams[0] || new MediaStream([e.track]); onChange() }
+    pc.ontrack = e => { p.el = p.el || new Audio(); p.el.autoplay = true; p.el.volume = 0; p.el.srcObject = e.streams[0] || new MediaStream([e.track]); p.receiver = e.receiver; onChange() }
     pc.onconnectionstatechange = () => {
       if (p.pc !== pc) return
       p.fast = pc.connectionState === 'connected'
@@ -114,7 +183,7 @@ export async function openRoom (code, mic, me, onChange, fast = true) {
   async function call (p) {
     p.tries++; p.tryAt = Date.now()
     try {
-      const id = randomKey().slice(0, 12), pc = fresh(p, id)
+      const id = randomKey().slice(0, 12), pc = dial(p, id)
       await pc.setLocalDescription(await pc.createOffer())
       const sdp = await gathered(pc)
       if (sdp && p.pc === pc) say({ k: 'offer', to: p.id, id, sdp })
@@ -129,32 +198,30 @@ export async function openRoom (code, mic, me, onChange, fast = true) {
     const shared = mine.filter(i => list.every(p => p.up.includes(i)))
     return shared.length ? [shared[0]] : mine
   }
+  // Packet: sender tag 8, key number 1, packet number 4, sealed sound, signature 64.
   async function speak (frames) {
-    const size = frames.reduce((n, f) => n + 2 + f.length, 0), body = new Uint8Array(12 + size), v = new DataView(body.buffer)
-    for (let i = 0; i < 8; i++) body[i] = parseInt(tag.slice(i * 2, i * 2 + 2), 16)
-    v.setUint32(8, seq++)
-    let o = 12
-    for (const f of frames) { v.setUint16(o, f.length); body.set(f, o + 2); o += 2 + f.length }
-    const sealed = await seal(body)
-    for (const i of routes()) if (clients[i].connected) clients[i].publish(base + 'v', sealed)
+    if (!voice || closed) return
+    const v = voice, inner = new Uint8Array(frames.reduce((n, f) => n + 2 + f.length, 0)), iv = new DataView(inner.buffer)
+    let o = 0
+    for (const f of frames) { iv.setUint16(o, f.length); inner.set(f, o + 2); o += 2 + f.length }
+    const headBytes = new Uint8Array(13), hv = new DataView(headBytes.buffer)
+    for (let i = 0; i < 8; i++) headBytes[i] = parseInt(tag.slice(i * 2, i * 2 + 2), 16)
+    headBytes[8] = v.id; hv.setUint32(9, ++seq)
+    const body = join(headBytes, await seal(v.key, inner)), packet = join(body, await self.sign(body))
+    for (const i of routes()) if (clients[i].connected) clients[i].publish(base + 'v', packet)
   }
-  function hear (raw) {
-    const p = peers.get(hex(raw.slice(0, 8)))
+  async function hear (d) {
+    if (d.length < 13 + 28 + 64) return
+    const p = peers.get(hex(d.slice(0, 8)))
     if (!p || p.fast || !p.rx) return
-    const v = new DataView(raw.buffer, raw.byteOffset, raw.byteLength), frames = []
-    for (let o = 12; o + 2 <= raw.length;) { const n = v.getUint16(o); if (!n || o + 2 + n > raw.length) return; frames.push(raw.slice(o + 2, o + 2 + n)); o += 2 + n }
-    p.rx.push(v.getUint32(8), frames.slice(0, 6))
+    const k = p.voice.get(d[8]), n = new DataView(d.buffer, d.byteOffset).getUint32(9), body = d.slice(0, -64)
+    if (!k || n <= p.rx.seq || !await p.verify(d.slice(-64), body)) return
+    const raw = await unseal(k, body.slice(13)), v = new DataView(raw.buffer), frames = []
+    for (let o = 0; o + 2 <= raw.length;) { const l = v.getUint16(o); if (!l || o + 2 + l > raw.length) return; frames.push(raw.slice(o + 2, o + 2 + l)); o += 2 + l }
+    if (p.rx) p.rx.push(n, frames.slice(0, 6))
   }
 
-  function drop (id) {
-    const p = peers.get(id)
-    if (!p) return
-    peers.delete(id)
-    if (p.pc) p.pc.close()
-    if (p.rx) p.rx.close()
-    if (p.el) { p.el.pause(); p.el.srcObject = null }
-    onChange()
-  }
+  await newVoiceKey()
   if (supported()) stopVoice = await sender(mic, () => needBackup().length > 0 && mic.getAudioTracks().some(t => t.enabled), speak).catch(e => { console.warn('ProxLock voice', e); return null })
 
   let beat = 0
@@ -162,29 +229,34 @@ export async function openRoom (code, mic, me, onChange, fast = true) {
     const now = Date.now()
     if (++beat % 3 === 0) hello()
     if (speeds.length) { say({ k: 'sp', v: speeds.map(([t, x]) => [now - t, x]) }, routes().slice(0, 1)); speeds = [] }
-    for (const p of [...peers.values()]) {
-      if (now - p.at > GONE) { drop(p.id); continue }
+    for (const p of [...known.values()]) if (now - p.at > GONE) forget(p)
+    seats()
+    for (const p of peers.values()) {
+      if (voice && p.have[tag] !== voice.id && now - p.keyAt > 2500) shareKey(p)
       // The player with the lower tag starts the call, so both don't call at once.
-      if (servers.length && !p.fast && tag < p.id && p.tries < RETRY.length && now - (p.tryAt || p.first) >= RETRY[p.tries] && p.name !== undefined) call(p)
+      if (servers.length && !p.fast && tag < p.id && p.tries < RETRY.length && now - (p.tryAt || p.sat) >= RETRY[p.tries]) call(p)
     }
   })
 
   return {
     peers,
+    refused: () => [...known.values()].filter(p => p.name && !p.seat && Date.now() - p.first > 2000).length,
     pace (speed) { if (peers.size && speeds.length < 12) speeds.push([Date.now(), speed]) },
-    hello,
+    hello, seats,
     info () {
       const list = [...peers.values()]
-      return (list.length ? list.map(p => (p.name || 'player') + ': ' + (p.fast ? 'fast relay' : p.rx ? 'backup relay' : 'no voice')).join(', ') : 'alone') +
-        '. Fast relay ' + fastRelay + '. Backup ' + up().map(i => (rtt[i] ?? '?') + ' ms').join(', ')
+      return (list.length ? list.map(p => p.name + ': ' + (p.fast ? 'fast relay' : p.rx ? 'backup relay' : 'no voice')).join(', ') : 'alone') +
+        '. Fast relay ' + fastRelay + '. Backup ' + (up().map(i => (rtt[i] ?? '?') + ' ms').join(', ') || 'offline')
     },
     async close () {
       if (closed) return
-      await say({ k: 'bye' }).catch(() => {})
       closed = true
       stopTimer()
       if (stopVoice) stopVoice()
-      ;[...peers.keys()].forEach(drop)
+      const bye = say({ k: 'bye' }).catch(() => {})
+      for (const p of [...peers.values()]) { peers.delete(p.id); if (p.pc) p.pc.close(); if (p.rx) p.rx.close(); if (p.el) { p.el.pause(); p.el.srcObject = null } }
+      known.clear(); voice = null
+      await Promise.race([bye, sleep(1000)])
       clients.forEach(c => c.end())
     }
   }

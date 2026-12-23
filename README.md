@@ -2,30 +2,39 @@
 
 Unofficial proximity voice chat for Deadlock, including public Street Brawl. You hear players who also have ProxLock, louder when they are close to you on your minimap.
 
-Status: first test version. It passes a simulated two-player test but is not yet confirmed in real matches.
+This is a proof of concept to show why Deadlock should have proximity chat. If Valve adds it, this project will be archived.
+
+Status: test version. It passes simulated matches, but not every part has been confirmed in real ones.
 
 ## Install
 
 1. Open the ProxLock page and click **Download mod**. The page writes its own address into the file.
 2. Put `pak90_dir.vpk` in `Deadlock/game/citadel/addons`.
 3. If you have never used mods, add the three `gameinfo.gi` lines shown on the page.
-4. In the Hideout, press Escape, click **Open voice page**, and allow the microphone.
+4. In the Hideout, press Escape and click **Open voice page**. Check that the code matches, click the link button, and allow the microphone.
 
-Leave the page open. You join and leave match rooms automatically. The same file works on Windows and on Linux with Proton.
+After that it joins and leaves by itself. The same file works on Windows and on Linux with Proton.
+
+## What it does
+
+- Voice fades with distance on your minimap. An enemy hidden on your minimap is silent.
+- Everyone hears everyone before the match, in each buying phase, and for 15 seconds after the match.
+- The match ends when a Street Brawl team reaches 3, or at the end screen in other modes. Then the microphone and all voice connections close.
+- If Deadlock closes, voice stops after 15 seconds and the page shuts down after 2 minutes.
 
 ## How it works
 
 - `mod/` reads only what Deadlock's interface already shows you. It does not read game memory or inject code.
-- The room code is made from the player names, plus the match ID when it is readable.
-- `src/` is the voice page. Players find each other through public MQTT relays, which also carry encrypted backup voice. When Open Relay's free TURN server is reachable, voice moves to it because it is faster.
-- An enemy who is hidden on your minimap is silent. Positions are never sent to other players.
-- Deadlock doesn't say whose icon is whose. Players share only their own speed, and `src/match.js` compares it with the icons you can see.
+- The room code is made from every player's name and hero.
+- Each player in the match has one seat, matched by name and hero. Others are refused.
+- `src/` is the voice page. Players find each other through public MQTT relays, which also carry backup voice. When Open Relay's free TURN server is reachable, voice moves to it because it is faster.
+- Messages are signed, and voice can only be decoded by seat holders, who are always shown on the page.
+- Deadlock doesn't say whose icon is whose. Players share only their own speed, and `src/match.js` compares it with the icons you can see. Positions are never sent to other players.
 
 ## Known limits
 
-- The free relays can see your IP address, but other players can't.
-- Anyone who knows every player name in a match could work out its room code.
-- The free public relays are meant for light use. They can be slow, limited or unavailable.
+- There is no sign-in. Someone who knows every name and hero in a match could pretend to be a player who doesn't use ProxLock.
+- The free relays can see your IP address, but other players can't. The relays are meant for light use and can be slow, limited or unavailable.
 - Valve has not published rules for interface mods. Use at your own risk.
 
 ## Development
@@ -36,10 +45,10 @@ npm run build
 npm test
 ```
 
-`src/version.js` and `VERSION` in `mod/proxlock.js` must match. You need Node 22, Python 3 and Chrome. The published page is the `docs` folder. Third-party licences are in `docs/LICENSES.txt`.
-
-ProxLock is not made or approved by Valve.
+`src/version.js` and `VERSION` in `mod/proxlock.js` must match. You need Node 22, Python 3 and Chrome. The published page is the `docs` folder. Third-party licences are in `docs/LICENSES.txt`. Hero artwork belongs to Valve and is loaded from deadlock-api.com, not stored here.
 
 ## Temporary test page
 
-`docs/test.html` lets a device join a room without Deadlock. Before sharing ProxLock widely, delete `docs/test.html`, `docs/test.js`, `docs/test.js.LEGAL.txt` and `src/test.js`, the `src/test.js` line in `build.sh`, and `p.test` in `src/voice.js` and `src/room.js`.
+`docs/test.html` lets a device join a room without Deadlock. Before sharing ProxLock widely, delete `docs/test.html`, `docs/test.js`, `docs/test.js.LEGAL.txt`, `src/test.js` and `test/manual.mjs`, the `src/test.js` line in `build.sh`, the `allowTest` option in `docs/index.html`, and `p.test` in `src/voice.js` and `src/room.js`.
+
+ProxLock is not made or approved by Valve.
