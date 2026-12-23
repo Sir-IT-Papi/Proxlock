@@ -1,0 +1,69 @@
+import http from 'http'; import fs from 'fs'; import path from 'path'; import vm from 'vm'
+import { Aedes } from 'aedes'; import { WebSocketServer, createWebSocketStream } from 'ws'; import { chromium } from 'playwright-core'
+const broker = await Aedes.createBroker()
+const wss = new WebSocketServer({ port: 9001, handleProtocols: p => p.has('mqtt') ? 'mqtt' : false }); wss.on('connection', (w, r) => broker.handle(createWebSocketStream(w), r))
+const types = { '.html': 'text/html', '.js': 'text/javascript' }
+http.createServer((q, r) => { const f = path.join('docs', decodeURIComponent(q.url.split('?')[0]).replace(/^\/pc\//, '').replace(/^$/, 'index.html')); fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); return r.end() } r.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); r.end(d) }) }).listen(8080)
+const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=' + (process.env.AP || 'document-user-activation-required') + ''] })
+const Q = '?broker=ws://localhost:9001'
+const fail = []; const check = (n, ok, x = '') => { console.log(ok ? 'PASS' : 'FAIL', n, x); if (!ok) fail.push(n) }
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+const until = async (f, ms = 30000) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await f()) return true } catch (e) {} await sleep(200) } return false }
+
+class P { constructor (t, id, par) { Object.assign(this, { paneltype: t, id, c: [], cl: new Set(), style: {}, text: '', visible: true, par: null, dead: false, actualxoffset: 0, actualyoffset: 0, actuallayoutwidth: 0, actuallayoutheight: 0 }); if (par) this.SetParent(par) }
+  IsValid () { return !this.dead } SetParent (p) { if (this.par) this.par.c = this.par.c.filter(x => x !== this); this.par = p; p.c.push(this) } GetParent () { return this.par } Children () { return this.c }
+  BHasClass (c) { return this.cl.has(c) } all () { return this.c.flatMap(x => [x, ...x.all()]) } FindChildTraverse (i) { return this.all().find(x => x.id === i) || null } FindChildrenWithClassTraverse (c) { return this.all().filter(x => x.cl.has(c)) }
+  GetAttributeString (k, d) { return d } SetPanelEvent (e, f) { this[e] = f } DeleteAsync () { this.dead = true; this.par.c = this.par.c.filter(x => x !== this) } }
+const HERO = { Amy: 'hornet', Zed: 'bull', Bob: 'atlas', Cat: 'ghost' }
+async function player (name, team) {
+  const ctx = await browser.newContext({ acceptDownloads: true, permissions: ['microphone'] })
+  await ctx.addInitScript(() => { const A = window.Audio; window.__a = []; window.Audio = function () { const a = new A(); window.__a.push(a); return a }; const R = window.RTCPeerConnection; window.__p = []; window.RTCPeerConnection = class extends R { constructor (...x) { super(...x); window.__p.push(this) } } })
+  const w = { name, ctx, voice: null, opens: 0, logs: [] }
+  const hud = w.hud = new P('CitadelHud', 'Hud'), root = new P('Panel', 'x', hud); w.esc = new P('E', 'EscapeMenu', hud)
+  const map = new P('M', 'hud_minimap', hud); map.actuallayoutwidth = map.actuallayoutheight = 360; w.icons = {}
+  for (const n in HERO) { const i = new P('Panel', '', map); ['map_button', 'player', 'active'].forEach(c => i.cl.add(c)); i.actuallayoutwidth = i.actuallayoutheight = 20; const im = new P('Image', 'MainImage', i); im.src = `s2r://panorama/images/heroes/${HERO[n]}_${n === name ? 'sm' : 'mm'}_psd.vtex`; if (n === name) i.cl.add('localplayer'); else i.cl.add((['Amy', 'Zed'].includes(n) ? 0 : 1) === team ? 'friend' : 'enemy'); w.icons[n] = i }
+  const tb = new P('Panel', 'TopBar', hud); [['TeamFriendly', ['Amy', 'Zed']], ['TeamEnemy', ['Bob', 'Cat']]].forEach(([t, l]) => { const c = new P('Panel', 'PlayersContainer', new P('Panel', t, tb)); l.forEach(n => { const p = new P('Panel', '', c); if (n === name) p.cl.add('IsLocalPlayer'); const x = new P('Label', '', p); x.cl.add('PlayerName'); x.text = n }) })
+  w.move = (n, x, y) => { w.icons[n].actualxoffset = x * 360 - 10; w.icons[n].actualyoffset = y * 360 - 10 }
+  hud.cl.add('InHideout')
+  const bridgePage = await ctx.newPage()
+  // get the mod the way a user does
+  const dl = await ctx.newPage(); await dl.goto('http://localhost:8080/pc/index.html' + Q); const [d] = await Promise.all([dl.waitForEvent('download'), dl.click('#download')]); const vpk = fs.readFileSync(await d.path()); await dl.close()
+  const a = vpk.indexOf('// ProxLock 1.0'), src = vpk.subarray(a, vpk.indexOf('})();\n', a) + 6).toString()
+  const $ = { GetContextPanel: () => root, Msg: m => w.logs.push(m), Schedule: (t, f) => setTimeout(f, t * 1000), CreatePanel: (t, p, i) => { const n = new P(t, i, p); if (t === 'CitadelHTMLPanel') n.SetURL = u => { w.url = u; bridgePage.evaluate(x => { location.hash = x }, u.split('#')[1] || '').catch(() => {}); if (!u.includes('#')) bridgePage.goto(u + Q) }; return n },
+    RegisterEventHandler: (e, p, f) => { setInterval(async () => { try { f(p, await bridgePage.title()) } catch (x) {} }, 150) },
+    DispatchEvent: async (e, u) => { w.opens++; w.opened = u; const p = await ctx.newPage(); w.voice ||= p; w.last = p; p.on('pageerror', x => w.logs.push('voice error ' + x)); const [b, h] = u.split('#'); await p.goto(b + Q + '#' + h) } }
+  bridgePage.on('pageerror', x => w.logs.push('bridge error ' + x))
+  vm.runInNewContext(src, { $, Date, Math, JSON, console })
+  w.click = id => hud.FindChildTraverse(id).onactivate(); w.pill = () => hud.FindChildTraverse('ProxLockPill').text
+  w.vol = () => w.voice.evaluate(() => window.__a.filter(a => a.srcObject).map(a => +a.volume.toFixed(2)))
+  w.energy = () => w.voice.evaluate(async () => { let e = 0; for (const p of window.__p) if (p.connectionState === 'connected') (await p.getStats()).forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'audio') e += s.totalAudioEnergy || 0 }); return e })
+  return w
+}
+const A = await player('Amy', 0), B = await player('Bob', 1), all = [A, B]
+for (const w of all) { check(w.name + ' link page up', await until(() => /Voice page is not open/.test(w.pill())), w.pill()) }
+check('first time does not open a page by itself', A.opens === 0)
+for (const w of all) { w.hud.cl.add('ShowEscapeMenu'); await sleep(400); w.click('ProxOpen'); w.hud.cl.delete('ShowEscapeMenu') }
+for (const w of all) check(w.name + ' linked in Hideout', await until(() => /Ready, waiting/.test(w.pill())), w.pill())
+check('mic is off in Hideout', await A.voice.evaluate(() => document.getElementById('live').textContent) === 'Microphone off')
+await A.voice.screenshot({ path: '/tmp/idle.png' })
+const near = (x) => all.forEach(w => { w.move('Amy', .5, .5); w.move('Bob', x, .5); w.move('Zed', .9, .9); w.move('Cat', .1, .1) })
+near(.52); all.forEach(w => w.hud.cl.delete('InHideout')); const t0 = Date.now()
+for (const w of all) check(w.name + ' auto-joined with 1 peer', await until(() => /^ProxLock: 1 in proximity room, mic live/.test(w.pill())), w.pill() + ' ' + ((Date.now() - t0) / 1000).toFixed(1) + 's')
+check('close = full volume', await until(async () => (await A.vol())[0] === 1), JSON.stringify(await A.vol()))
+let e1 = await A.energy(); await sleep(2500); check('audio really arrives', await A.energy() > e1, `${e1} -> ${await A.energy()}`)
+if (process.env.AP) { check('blocked sound is reported', await until(() => /Click once/.test(A.pill()))); await A.voice.click('h1'); check('one click fixes it', await until(async () => await A.energy() > 0)); process.exit(0) }
+check('sound is playing without a click', await A.voice.evaluate(() => window.__a.some(a => a.srcObject && !a.paused)))
+await A.voice.screenshot({ path: '/tmp/match.png' })
+near(.65); check('mid distance fades', await until(async () => { const v = (await A.vol())[0]; return v > .2 && v < .4 }), JSON.stringify(await A.vol()))
+near(.8); check('far = silent', await until(async () => (await A.vol())[0] === 0), JSON.stringify(await A.vol()))
+near(.52); await until(async () => (await A.vol())[0] === 1); A.icons.Bob.cl.delete('active')
+check('hidden enemy = silent for Amy only', await until(async () => (await A.vol())[0] === 0) && (await B.vol())[0] === 1, JSON.stringify([await A.vol(), await B.vol()])); A.icons.Bob.cl.add('active')
+near(.8); all.forEach(w => w.hud.cl.add('GameStatePreGame')); check('before the round = everyone heard', await until(async () => (await A.vol())[0] === 1)); all.forEach(w => w.hud.cl.delete('GameStatePreGame'))
+near(.52); B.hud.cl.add('ShowEscapeMenu'); await sleep(400); B.click('ProxMute'); check('mute from game', await until(() => /mic muted/.test(B.hud.FindChildTraverse('ProxLock').c[1].text)))
+await sleep(1500); e1 = await A.energy(); await sleep(2000); const e2 = await A.energy(); check('muted mic sends silence', e2 - e1 < 1e-6, String(e2 - e1)); B.click('ProxMute')
+B.click('ProxDetails'); await sleep(500); console.log(B.hud.FindChildTraverse('ProxLock').c.map(x => x.text).filter(Boolean).join('\n')); B.hud.cl.delete('ShowEscapeMenu')
+A.hud.cl.add('gScoreboardOpen'); await sleep(500); check('Tab shows who has it', A.hud.FindChildTraverse('ProxLock').visible && /Bob/.test(A.hud.FindChildTraverse('ProxLock').c[2].text), A.hud.FindChildTraverse('ProxLock').c[2].text); A.hud.cl.delete('gScoreboardOpen')
+const dup = await A.ctx.newPage(); await dup.goto(A.opened.replace('#', Q + '#')); await sleep(800); check('second tab stands down', await dup.isVisible('#double')); await dup.close()
+all.forEach(w => w.hud.cl.add('GameStatePostGame')); for (const w of all) check(w.name + ' room closes after match', await until(async () => (await w.voice.textContent('#live')) === 'Microphone off'))
+check('no errors', !all.some(w => w.logs.some(x => /error|failed/.test(x))), JSON.stringify(all.flatMap(w => w.logs.filter(x => /error|failed/.test(x)))).slice(0, 500))
+console.log(fail.length ? 'FAILED: ' + fail : 'ALL PASSED'); process.exit(0)

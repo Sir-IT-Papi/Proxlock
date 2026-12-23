@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ProxLock</title>
+<style>
+:root{color-scheme:dark;--bg:#0f1513;--card:#18211e;--line:#2b3834;--text:#eef4f1;--soft:#a9b9b2;--go:#8ff0c0}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+main{max-width:620px;margin:0 auto;padding:40px 20px}
+h1{font-size:28px;margin:0}h2{font-size:18px;margin:0 0 8px}p{margin:0 0 12px}.soft{color:var(--soft)}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px;margin-top:16px}
+button{font:inherit;color:var(--text);background:#26332f;border:1px solid #42544d;border-radius:6px;padding:8px 14px;cursor:pointer}
+button.main{background:var(--go);border-color:var(--go);color:#08130e;font-weight:600}
+button:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+.row{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#status{font-size:20px;font-weight:600}.live{color:var(--soft)}.live.on{color:#ff8a80;font-weight:600}
+ul{list-style:none;margin:12px 0 0;padding:0}li{display:flex;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+li span{flex:1;min-width:0;overflow-wrap:anywhere}meter{width:120px}
+ol{padding-left:20px;margin:0 0 12px}code{background:#0b100e;padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{background:#0b100e;padding:12px;border-radius:6px;overflow:auto;margin:8px 0 12px}
+summary{cursor:pointer}
+</style>
+<main>
+  <h1>ProxLock</h1>
+  <p class="soft">Unofficial proximity voice chat for Deadlock. Not made or approved by Valve.</p>
+  <div id="double" hidden><section><h2>ProxLock is already open in another tab</h2><p>You can close this one.</p></section></div>
+  <div id="app">
+    <section>
+      <div class="row"><div id="status" role="status">Starting...</div><div id="live" class="live">Microphone off</div></div>
+      <div id="code" class="soft"></div>
+      <p id="note" class="soft" hidden>The mod can't match voices to map icons yet, so everyone plays at full volume.</p>
+      <ul id="peers"></ul>
+      <div class="row" style="margin-top:12px;justify-content:flex-start"><button id="mute">Mute me</button><button id="sound" hidden>Turn on sound</button></div>
+    </section>
+    <section id="micCard">
+      <h2>Allow your microphone</h2>
+      <p>Choose the option that remembers it, such as "Allow while visiting the site". After that, ProxLock joins by itself. The microphone is only on while you are in a match room.</p>
+      <p id="blocked" hidden>Your browser is blocking the microphone. Use the icon next to the address bar to allow it, then reload this page.</p>
+      <button id="allow" class="main">Allow microphone</button>
+    </section>
+    <section id="setup">
+      <h2>Install the mod</h2>
+      <ol>
+        <li>Download the mod file.</li>
+        <li>Put it in <code>Deadlock/game/citadel/addons</code>. Create the lowercase <code>addons</code> folder if needed.</li>
+        <li>If you have never used mods, add the three lines shown below to <code>gameinfo.gi</code>.</li>
+        <li>Start Deadlock, press Escape and click "Open voice page".</li>
+      </ol>
+      <details><summary>Lines for gameinfo.gi</summary>
+        <p>Keep a copy of the file first. Under <code>SearchPaths</code>, add these directly above <code>Game citadel</code>:</p>
+<pre>Game    citadel/addons
+Mod     citadel
+Write   citadel</pre>
+      </details>
+    </section>
+    <section>
+      <div class="row"><div><h2 style="margin:0">Mod file</h2><span class="soft">Same file for Windows and Linux</span></div><button id="download">Download mod</button></div>
+      <p id="dlError" role="alert"></p>
+    </section>
+    <section>
+      <h2>Before you use it</h2>
+      <p>Voice goes directly between players, so people in your room may be able to see your IP address. Anyone who knows every player name in your match could work out the room code.</p>
+      <p style="margin:0">Valve has not published rules for interface mods. Use it at your own risk.</p>
+    </section>
+  </div>
+</main>
+<script src="voice.js"></script>
+</html>

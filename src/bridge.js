@@ -1,0 +1,35 @@
+// Runs inside Deadlock. Mod -> page: URL fragment. Page -> mod: document title.
+import { openLink, randomKey } from './link.js'
+
+const store = {
+  get (k) { try { return localStorage.getItem('proxlock.' + k) } catch (e) { return null } },
+  set (k, v) { try { localStorage.setItem('proxlock.' + k, v) } catch (e) {} }
+}
+let pair = store.get('pair')
+if (!pair) { pair = randomKey(); store.set('pair', pair) }
+let settings = {}
+try { settings = JSON.parse(store.get('settings')) || {} } catch (e) {}
+let link = null, online = 0, last = null, sentAt = 0, sentText = '', tab = null, tabAt = 0, beat = 0
+
+function pump () {
+  if (!link || !last) return
+  const text = JSON.stringify(last), now = Date.now()
+  if (text !== sentText ? now - sentAt >= 240 : now - sentAt >= 3000) { sentAt = now; sentText = text; link.send(last) }
+}
+function report () {
+  const alive = tab && Date.now() - tabAt < 8000
+  document.title = 'PX|' + JSON.stringify({ b: ++beat, pair, online, settings, opened: Number(store.get('opened')) || 0, tab: alive ? tab : null })
+}
+function read () {
+  let m
+  try { m = JSON.parse(decodeURIComponent(location.hash.slice(1))) } catch (e) { return }
+  if (m.settings) { settings = m.settings; store.set('settings', JSON.stringify(settings)) }
+  if (m.opened) store.set('opened', String(Date.now()))
+  if (m.state) { last = m.state; pump() }
+}
+addEventListener('hashchange', read)
+read()
+setInterval(pump, 120)
+setInterval(report, 1000)
+report()
+openLink(pair, 'game', 'tab', d => { tab = d; tabAt = Date.now() }, n => { online = n }).then(l => { link = l })
