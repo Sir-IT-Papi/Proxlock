@@ -1,11 +1,11 @@
-// ProxLock 1.6. Reads only what Deadlock's own interface shows this player.
+// ProxLock 1.7. Reads only what Deadlock's own interface shows this player.
 (function () {
   "use strict";
-  var TAG = "[ProxLock] ", VERSION = "1.6";
+  var TAG = "[ProxLock] ", VERSION = "1.7";
   var SITE = "PROXLOCK_SITE_~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~".replace(/\s+$/, "");
   var ready = SITE.indexOf("PROXLOCK_SITE_") !== 0;
   var ctx = $.GetContextPanel(), hud = ctx, cache = {}, ui = {}, bridge = null;
-  var set = { range: 10, muted: false, team: true, auto: true, height: true, spatial: true, face: "", theme: "proxlock", x: -1, y: -1 }, dirty = false, loaded = false;
+  var set = { range: 10, muted: false, team: true, auto: true, theme: "proxlock", x: -1, y: -1 }, dirty = false, loaded = false;
   var page = null, pageAt = 0, lastTitle = "", sentHash = "", sentAt = 0, startedAt = Date.now(), autoTried = false;
   var room = { key: "", at: 0, code: "", gone: 0 }, end = { at: 0, off: 0 }, leftKey = "", ack = "";
   // Same names and colors as the themes in docs/index.html.
@@ -60,14 +60,13 @@
     return isFinite(x) && isFinite(y) && w > 0 && h > 0 ? { x: x, y: y } : null;
   }
 
-  // Full volume in the inner 40% of the range, because players side by side still measure about 3% apart.
-  // Then a squared fade to silence at the edge.
+  // Full volume in the inner third of the range, because players side by side still measure about 3% apart.
+  // Then a steady fade, so every few steps make a difference, to silence at the edge.
   function volume(dist, range) {
-    var full = range * 0.4;
+    var full = range * 0.32;
     if (dist >= range) return 0;
     if (dist <= full) return 1;
-    var v = (range - dist) / (range - full);
-    return v * v;
+    return Math.pow((range - dist) / (range - full), 1.2);
   }
 
   function inHideout() {
@@ -83,118 +82,14 @@
     });
   }
 
-  // ---- which way you are facing, from the view cone on the minimap ----
-  // The map never turns, so angles are measured on it: 0 = up, 90 = right, 180 = down, 270 = left.
-  function turn(a) { return ((a % 360) + 360) % 360; }
-  function angleOf(dx, dy) { return turn(Math.atan2(dx, -dy) * 180 / Math.PI); }
-  function gap(a, b) { var d = turn(a - b); return d > 180 ? 360 - d : d; }
-  // Deadlock doesn't document how the cone is turned, so read it in every way that could work.
-  function readCone(map, me) {
-    var out = {}, cone = null, best = 1;
-    byClass(map, "client_cone_fov").forEach(function (p) {
-      var c = has(p, "player") ? centre(p, map) : null, d = c ? Math.abs(c.x - me.x) + Math.abs(c.y - me.y) : 1;
-      if (d < best) { best = d; cone = p; }
-    });
-    if (!ok(cone)) return out;
-    var sum = 0, found = false, parts = [cone.FindChildTraverse("MainImage")];
-    for (var p = cone; ok(p) && p !== map; p = p.GetParent()) parts.push(p);
-    parts.forEach(function (x) {
-      if (!ok(x)) return;
-      var t = "";
-      try { t = String(x.style.transform || "") + " " + (x.style.preTransformRotate2d ? "rotateZ(" + x.style.preTransformRotate2d + ")" : ""); } catch (e) {}
-      t.replace(/rotate(?:Z)?\(\s*(-?[\d.]+)(?:deg)?\s*\)/g, function (_, v) { sum += Number(v); found = true; });
-    });
-    if (found && isFinite(sum)) out.t = turn(sum);
-    // Two tiny markers, at the front and back of the cone. If the game turns them too, the line between them is the angle.
-    if (!ok(face.a) || !ok(face.b) || face.cone !== cone) {
-      [face.a, face.b].forEach(function (x) { if (ok(x)) x.DeleteAsync(0); });
-      face.cone = cone;
-      face.a = make("Panel", cone, "ProxFront", { width: "2px", height: "2px", opacity: "0", horizontalAlign: "center", verticalAlign: "top" });
-      face.b = make("Panel", cone, "ProxBack", { width: "2px", height: "2px", opacity: "0", horizontalAlign: "center", verticalAlign: "bottom" });
-      face.a.hittest = face.b.hittest = false;
-    }
-    var a = where(face.a), b = where(face.b);
-    if (a && b && Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > 4) out.g = angleOf(a.x - b.x, a.y - b.y);
-    return out;
-  }
-  // People mostly run where they look. So compare the cone with the running direction for each possible zero
-  // point (up, right, down, left) and each turning direction, and use the one that clearly fits best.
   var said = 0;
-  var face = { stats: {}, first: {}, moved: {}, old: {}, raw: {} };
-  function toFacing(raw, how) { return turn(raw * how.sign + how.zero); }
-  function parseHow(t) { var m = /^([tg]):(-?1):(0|90|180|270)$/.exec(t || ""); return m ? { way: m[1], sign: Number(m[2]), zero: Number(m[3]) } : null; }
-  function readFacing(map, me) {
-    var raw = face.raw = readCone(map, me.pos), tr = me.track, a = tr[0], b = tr[tr.length - 1];
-    var run = me.speed > 0.5 && a && b ? angleOf(b.x - a.x, b.y - a.y) : null;
-    Object.keys(raw).forEach(function (way) {
-      if (!(way in face.first)) face.first[way] = raw[way];
-      if (gap(raw[way], face.first[way]) > 40) face.moved[way] = true; // it really turns
-      var old = face.old[way] || (face.old[way] = []);
-      old.push(raw[way]); if (old.length > 6) old.shift();
-      if (run === null || old.length < 6 || old.some(function (x) { return gap(x, raw[way]) > 25; })) return;
-      var q = Math.round(run / 90) % 4;
-      [1, -1].forEach(function (sign) { [0, 90, 180, 270].forEach(function (zero) {
-        var k = way + ":" + sign + ":" + zero, st = face.stats[k] || (face.stats[k] = [[0, 0], [0, 0], [0, 0], [0, 0]]), fit = Math.cos((toFacing(raw[way], { sign: sign, zero: zero }) - run) * Math.PI / 180);
-        st[q][0]++; st[q][1] += (fit - st[q][1]) / Math.min(st[q][0], 60);
-      }); });
-    });
-    var list = Object.keys(face.stats).filter(function (k) { return face.moved[k[0]]; }).map(function (k) {
-      var seen = face.stats[k].filter(function (x) { return x[0] >= 4; });
-      return [seen.length < 3 ? -1 : seen.reduce(function (n, x) { return n + x[1]; }, 0) / seen.length, k];
-    }).sort(function (x, y) { return y[0] - x[0]; });
-    if (list.length > 1 && list[0][0] > 0.5) {
-      var rival = list.filter(function (x) { return x[1][0] === list[0][1][0]; })[1];
-      if (list[0][0] - rival[0] > 0.2 && set.face !== list[0][1] && !(parseHow(set.face) && face.moved[set.face[0]] && fitOf(list, set.face) > list[0][0] - 0.1)) { set.face = list[0][1]; dirty = true; log("facing learned: " + set.face); }
-    }
-    var how = parseHow(set.face);
-    return how && face.moved[how.way] && how.way in raw ? toFacing(raw[how.way], how) : null;
-  }
-  function fitOf(list, k) { var x = list.filter(function (y) { return y[1] === k; })[0]; return x ? x[0] : -1; }
-  // For testing: the line from your guardians to the enemy guardians.
-  function readAxis(map) {
-    if (face.axisAt && now() - face.axisAt < 5000) return;
-    face.axisAt = now();
-    var f = [0, 0, 0], e = [0, 0, 0];
-    byClass(map, "boss").forEach(function (p) {
-      var to = has(p, "friend") ? f : has(p, "enemy") ? e : null, c = to && has(p, "active") ? centre(p, map) : null;
-      if (c) { to[0] += c.x; to[1] += c.y; to[2]++; }
-    });
-    if (f[2] && e[2]) face.axis = angleOf(e[0] / e[2] - f[0] / f[2], e[1] / e[2] - f[1] / f[2]);
-  }
-  // Everything about the cone that could explain why it can't be read. Only used in Details.
-  function coneText(m) {
-    var map = game("hud_minimap");
-    if (!map) return "no minimap";
-    var cones = byClass(map, "client_cone_fov"), all = byClass(hud, "client_cone_fov").length, out = ["found " + cones.length + " on the map, " + all + " in total"];
-    cones.slice(0, 4).forEach(function (p) {
-      var c = centre(p, map), t = "";
-      try { t = String(p.style.transform || "-") + "/" + String(p.style.preTransformRotate2d || "-") + "/" + String(p.style.position || "-"); } catch (e) { t = String(e); }
-      var img = p.FindChildTraverse("MainImage"), it = "-";
-      try { it = ok(img) ? String(img.style.transform || "-") : "no image"; } catch (e) {}
-      out.push("{" + ["player", "active", "friend", "enemy", "localplayer"].filter(function (x) { return has(p, x); }).join("+") + " at " + (c ? (c.x * 100).toFixed(1) + "," + (c.y * 100).toFixed(1) : "?") + " size " + Math.round(Number(p.actuallayoutwidth)) + " turn " + t + " image " + it + "}");
-    });
-    var a = face.a && where(face.a), b = face.b && where(face.b);
-    out.push("markers " + (a && b ? Math.round(a.x - b.x) + "," + Math.round(a.y - b.y) : "none"));
-    return out.join(" ").slice(0, 700);
-  }
-  function facingText(m) {
-    var raw = Object.keys(face.raw).map(function (k) { return k + Math.round(face.raw[k]) + (face.moved[k] ? "" : " (not turning yet)"); }).join(", ") || "cone not readable";
-    if (!m || m.facing === null || m.facing === undefined) return "learning, run around in all directions   [" + raw + "]";
-    var names = ["up on the map", "right on the map", "down on the map", "left on the map"], word = names[Math.round(m.facing / 90) % 4];
-    if (typeof face.axis === "number") word = ["enemy side", "right of the enemy side", "your side", "left of the enemy side"][Math.round(turn(m.facing - face.axis) / 90) % 4];
-    return word + ", " + Math.round(m.facing) + " degrees   [" + raw + ", " + set.face + "]";
-  }
-
-  // The minimap marks icons that are on higher or lower ground. It gives no exact height.
-  function level(icon) { return has(icon, "arrowUp") ? 1 : has(icon, "arrowDown") || has(icon, "arrowLow") ? -1 : 0; }
-
   // The game doesn't say which player an icon belongs to. So each icon gets a number here, and the voice page
   // works out who it is from the team and from how fast it moves. No positions are ever sent to other players.
   var icons = [], nextIcon = 1;
   function readMap() {
     var map = game("hud_minimap");
     if (!map) return null;
-    var out = { me: null, mySpeed: 0, others: [], total: 0 }, t = now(), live = [], mine = null;
+    var out = { me: null, mySpeed: 0, others: [], total: 0 }, t = now(), live = [];
     byClass(map, "player").forEach(function (panel) {
       if (!has(panel, "map_button")) return;
       var o = icons.filter(function (x) { return x.panel === panel; })[0] || { panel: panel, n: nextIcon++, track: [] };
@@ -205,21 +100,16 @@
       while (o.track.length > 2 && t - o.track[1].t >= 1000) o.track.shift();
       var a = o.track[0], dt = (t - a.t) / 1000;
       o.speed = dt >= 0.7 ? Math.sqrt(Math.pow(pos.x - a.x, 2) + Math.pow(pos.y - a.y, 2)) * 100 / dt : null;
-      if (local) { mine = o; o.pos = pos; out.me = pos; out.level = level(panel); out.mySpeed = o.speed; return; }
+      if (local) { out.me = pos; out.mySpeed = o.speed; return; }
       o.pos = pos;
       o.team = has(panel, "enemy") ? "enemy" : has(panel, "friend") ? "friend" : "";
-      o.level = level(panel);
       out.others.push(o);
     });
     icons = live;
-    out.facing = null;
-    if (mine) try { out.facing = readFacing(map, mine); readAxis(map); } catch (e) { if (!face.bad) { face.bad = true; log("facing: " + e); } }
     if (out.me) out.others.forEach(function (o) {
       var dx = o.pos.x - out.me.x, dy = o.pos.y - out.me.y;
       o.dist = Math.sqrt(dx * dx + dy * dy) * 100;
-      // 0 = in front of you, 90 = on your right. Right next to each other the direction means nothing.
-      o.angle = out.facing === null || !set.spatial || o.dist < 1.2 ? null : turn(angleOf(dx, dy) - out.facing);
-      o.vol = o.team === "friend" && !set.team ? 0 : volume(o.dist, set.range) * (set.height && o.level !== out.level ? 0.5 : 1);
+      o.vol = o.team === "friend" && !set.team ? 0 : volume(o.dist, set.range);
     });
     return out;
   }
@@ -282,7 +172,8 @@
     out.list.forEach(function (x) { x.s = !mine ? "" : x.s === mine ? "friend" : "enemy"; if (x.h) out.heroes[x.h] = x.s; });
     return out;
   }
-  // Room = the heroes on each team. Names can't be used: Deadlock shows a Steam nickname instead of the real name,
+  // Room = every Steam account in the match plus the heroes on each team. If the accounts can't all be read
+  // (bots have none), it uses the heroes alone after 30 seconds. Names can't be used: Deadlock shows a Steam nickname instead of the real name,
   // so two PCs can see different names in the same match.
   // The list must stay unchanged for 5 seconds first, so nobody joins while players are still loading.
   function lineup(list) {
@@ -298,16 +189,19 @@
       return room.code;
     }
     room.gone = 0;
-    var key = "proxlock|6|" + lineup(list), wait = key.indexOf("?") < 0 ? 5000 : 15000; // longer while a hero is unknown
-    if (key !== room.key) { room.key = key; room.at = now(); room.next = true; }
-    if (room.next && now() - room.at >= wait) {
-      var h = sha256(key).toUpperCase();
+    var key = lineup(list);
+    if (key !== room.key) { room.key = key; room.at = now(); room.kind = ""; }
+    readAccounts(list, key);
+    var all = acc.list.length >= list.length && key.indexOf("?") < 0, kind = now() - room.at < 5000 ? "" : all ? "accounts" : now() - room.at >= 30000 ? "heroes" : "";
+    // Accounts that turn up late still win, so everyone ends up with the same code.
+    if (kind && kind !== room.kind && room.kind !== "accounts") {
+      var h = sha256("proxlock|7|" + kind + "|" + key + (all ? "|" + acc.list.join("|") : "")).toUpperCase();
       room.code = h.slice(0, 4) + "-" + h.slice(4, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16);
-      room.next = false; log("room ready: " + room.code);
+      room.kind = kind; log("room ready from " + kind + ": " + room.code);
     }
     return room.code;
   }
-  // ---- test: can the mod read Steam account numbers? They are only counted and turned into a short check. ----
+  // ---- Steam account numbers: public IDs, used on this PC to make the room code. Never shown, logged or sent. ----
   // The game's own player summary lists every account. It is made hidden, read, and deleted again.
   var acc = { key: "", list: [], names: 0, tries: 0, at: 0, panel: null, note: "" };
   function readAccounts(list, key) {
@@ -326,7 +220,7 @@
       acc.names = Math.max(acc.names, rows);
       if (Object.keys(found).length > acc.list.length) acc.list = Object.keys(found).sort();
       if (now() - acc.at > 4000 || acc.list.length >= list.length) dropAccounts();
-    } else if (acc.list.length < list.length && acc.tries < 10 && now() - acc.at > 8000) {
+    } else if (acc.list.length < list.length && acc.tries < 10 && now() - acc.at > 6000) {
       acc.tries++; acc.at = now();
       try {
         acc.panel = $.CreatePanel("CitadelHudRankedPlayerSummary", hud, "ProxLockAccounts");
@@ -384,7 +278,7 @@
     if (!loaded) {
       loaded = true;
       var saved = page.settings || {};
-      ["range", "muted", "team", "auto", "height", "spatial", "face", "theme", "x", "y"].forEach(function (k) { if (typeof saved[k] === typeof set[k]) set[k] = saved[k]; });
+      ["range", "muted", "team", "auto", "theme", "x", "y"].forEach(function (k) { if (typeof saved[k] === typeof set[k]) set[k] = saved[k]; });
       if (!THEMES[set.theme]) set.theme = "proxlock";
       restyle();
       set.range = Math.max(3, Math.min(100, Math.round(set.range)));
@@ -516,7 +410,6 @@
     ui.settings = make("Panel", ui.menu, "ProxSettingsBox", { flowChildren: "down", marginTop: "2px" });
     var a = row(ui.settings), b = row(ui.settings);
     ui.team = button(a, "ProxTeam", "", change(function () { set.team = !set.team; }));
-    ui.spatial = button(a, "ProxSpatial", "", change(function () { set.spatial = !set.spatial; }));
     ui.theme = button(b, "ProxTheme", "", change(nextTheme));
     ui.auto = button(b, "ProxAuto", "", change(function () { set.auto = !set.auto; }));
     ui.devButton = button(row(ui.settings), "ProxDev", "", function () { dev = !dev; tick2(); });
@@ -525,11 +418,9 @@
     button(d, "ProxLess", "Range -", change(function () { set.range = Math.max(3, set.range - (set.range > 20 ? 5 : 1)); }));
     button(d, "ProxMore", "Range +", change(function () { set.range = Math.min(100, set.range + (set.range >= 20 ? 5 : 1)); }));
     ui.range = label(d, { color: c.text, fontSize: "15px", marginTop: "5px" });
-    ui.height = button(e2, "ProxHeight", "", change(function () { set.height = !set.height; }));
     button(e2, "ProxDetails", "Details", function () { details = !details; said = 0; tick2(); });
     ui.copy = button(e2, "ProxCopy", "Copy details", copyDetails);
     button(f, "ProxReset", "Reset position", resetPosition);
-    button(f, "ProxRelearn", "Relearn facing", change(function () { set.face = ""; face.stats = {}; }));
     ui.details = label(ui.box, { color: c.soft, fontSize: "13px", width: "100%", marginTop: "8px" });
     ui.pill = make("Label", hud, "ProxLockPill", { fontSize: "15px", padding: "4px 10px", backgroundColor: c.bg, borderRadius: "4px", horizontalAlign: "right", verticalAlign: "top", marginTop: "150px", marginRight: "24px", zIndex: "890" });
   }
@@ -609,18 +500,17 @@
     startBridge();
 
     var who = away ? { list: [], me: "", hero: "", heroes: {} } : readPlayers(), round = function (x) { return Math.round(x * 100) / 100; };
-    if (away) { room = { key: "", at: 0, code: "", gone: 0 }; end = { at: 0, off: 0 }; leftKey = ""; }
+    if (away) { room = { key: "", at: 0, code: "", gone: 0 }; end = { at: 0, off: 0 }; leftKey = ""; dropAccounts(); acc.key = ""; }
     var score = away ? null : readScore(), left = away ? null : countdown(score, over);
     // Once the match is over the room can't change any more. It only runs out.
     var code = left !== null ? room.code : updateRoom(who.list);
-    readAccounts(who.list, code && left === null ? room.key : "");
     runCommand();
     if (leftKey && leftKey !== room.code) leftKey = "";
     var m = code && left === null ? readMap() : null;
     ui.state = {
       ver: VERSION, room: left === 0 || leftKey ? "" : code, left: !!leftKey, muted: set.muted, ack: ack, hero: who.hero, name: who.me, heroes: who.heroes, roster: who.list,
       speed: m && m.mySpeed !== null ? round(m.mySpeed) : null,
-      icons: m && m.me ? m.others.map(function (o) { return { n: o.n, t: o.team, v: Math.round(o.vol * 20) / 20, s: o.speed === null ? null : round(o.speed), a: o.angle === null ? null : Math.round(o.angle / 5) * 5 }; }) : [],
+      icons: m && m.me ? m.others.map(function (o) { return { n: o.n, t: o.team, v: Math.round(o.vol * 100) / 100, s: o.speed === null ? null : round(o.speed) }; }) : [],
       theme: set.theme, score: score, end: code && left !== null ? Math.ceil(left) : null,
       // Everyone hears everyone before the match, in every buying phase and in the last 15 seconds.
       open: left !== null || hudHas(["GameStatePreGame", "GameStatePreGameWait", "PreGameHeroDraft", "StreetBrawlBuyPhase"])
@@ -644,31 +534,26 @@
     ui.mute.text = set.muted ? "Unmute mic" : "Mute mic";
     ui.range.text = set.range + "% of map";
     ui.team.text = "Teammates: " + (set.team ? "on" : "off");
-    ui.height.text = "Height: " + (set.height ? "on" : "off");
     ui.theme.text = "Theme: " + T().name;
     ui.more.text = settings ? "Hide settings" : "Settings";
     ui.settings.visible = settings;
-    ui.spatial.text = "3D voice: " + (!set.spatial ? "off" : last.m && last.m.facing === null ? "on, learning" : "on");
     ui.devButton.text = dev ? "Hide dev tools" : "Dev";
     ui.dev.visible = dev;
     ui.auto.text = "Auto-open: " + (set.auto ? "on" : "off");
     if (details && now() - said > 500) { said = now(); ui.details.text = report(); }
     if (now() - lastLog > 10000 && code) { lastLog = now(); log(report().replace(/\n/g, " | ")); }
   }
-  function levelName(n) { return n > 0 ? "high" : n < 0 ? "low" : "level"; }
   function report() {
     var t = tab(), m = last.m, who = last.who || { list: [] };
     var L = ["ProxLock mod " + VERSION + ", page " + (t ? t.ver : "not connected") + ", link code " + (linkUp() ? page.check : "?") + ", servers " + (linkUp() ? page.online : 0) + "/3",
-      "Room: " + (last.code || "none") + "   Score: " + (last.score ? last.score.join("-") : "none") + "   Open voice: " + !!(ui.state && ui.state.open) + "   Ending: " + (last.left === null || last.left === undefined ? "no" : Math.ceil(last.left) + " s"),
+      "Room: " + (last.code || "none") + (last.code && room.kind ? " from " + room.kind : "") + "   Score: " + (last.score ? last.score.join("-") : "none") + "   Open voice: " + !!(ui.state && ui.state.open) + "   Ending: " + (last.left === null || last.left === undefined ? "no" : Math.ceil(last.left) + " s"),
       "Players: " + who.list.map(function (x) { return x.n + "/" + (x.h || "?") + "/" + (x.s || "?"); }).join(", "),
-      "Me: " + (who.me || "name not found") + "   hero " + (who.hero || "?") + "   " + (m && m.me ? (m.me.x * 100).toFixed(1) + ", " + (m.me.y * 100).toFixed(1) : "no position") + "   range " + set.range + "%, height " + (set.height ? "on" : "off") + (m && m.me ? ", I am " + levelName(m.level) : ""),
-      "Facing: " + facingText(m),
-      "Cone: " + coneText(m),
+      "Me: " + (who.me || "name not found") + "   hero " + (who.hero || "?") + "   " + (m && m.me ? (m.me.x * 100).toFixed(1) + ", " + (m.me.y * 100).toFixed(1) : "no position") + "   range " + set.range + "%",
       "Steam accounts: " + accountText(who.list.length),
       "Voice: " + (t && t.info || "none") + (t && t.refused ? "   refused " + t.refused : "")];
     if (m && m.me) m.others.slice().sort(function (a, b) { return a.dist - b.dist; }).slice(0, 7).forEach(function (o) {
       var owner = t && t.room ? t.peers.filter(function (p) { return p.i === o.n; })[0] : null;
-      L.push((o.team || "unknown") + " icon " + o.n + ": " + o.dist.toFixed(1) + "% away, " + levelName(o.level) + (o.angle === null || o.angle === undefined ? "" : ", " + ["in front", "on your right", "behind you", "on your left"][Math.round(o.angle / 90) % 4]) + ", vol " + Math.round(o.vol * 100) + "%" + (owner ? " = " + owner.n : ""));
+      L.push((o.team || "unknown") + " icon " + o.n + ": " + o.dist.toFixed(1) + "% away, vol " + Math.round(o.vol * 100) + "%" + (owner ? " = " + owner.n : ""));
     });
     return L.join("\n");
   }

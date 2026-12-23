@@ -30,11 +30,9 @@ input[type=range]{padding:0;accent-color:var(--go)}li strong{color:var(--soft);f
   <section id="form">
     <label for="name">Your name</label><input id="name" maxlength="32" placeholder="Phone" autocomplete="off">
     <label for="room">Room code</label><input id="room" maxlength="40" placeholder="Any word, the same on each device" autocomplete="off" autocapitalize="characters" spellcheck="false">
-    <label for="route">Relay</label>
-    <select id="route"><option value="auto">Automatic (same as the real page)</option><option value="backup">Backup relay only</option></select>
     <button id="join" class="main">Join room</button>
     <p id="error" role="alert"></p>
-    <p id="old" class="soft" hidden>This browser can't use the backup relay, so it only works if the fast relay connects.</p>
+    <p id="old" class="soft" hidden>This browser can't play or send ProxLock voice. Try a current version of Chrome or Edge.</p>
   </section>
   <section id="inside" hidden>
     <div class="row"><div id="status" role="status"></div><div id="micState" class="soft"></div></div>
@@ -53,5 +51,5 @@ input[type=range]{padding:0;accent-color:var(--go)}li strong{color:var(--soft);f
     <p style="margin:0">To join a real match, that player opens "Details for testing" on their ProxLock page, ticks the box that lets test devices join, and tells you the room code shown there.</p>
   </section>
 </main>
-<script src="test.js?v=1.6"></script>
+<script src="test.js?v=1.7"></script>
 </html>

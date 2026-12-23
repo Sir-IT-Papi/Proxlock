@@ -57,20 +57,10 @@ function volumeOf (p) {
   if (!game || p.muted) return 0
   if (game.open || p.test) return 1
   if (p.icon) { const i = icons.get(p.icon); return i ? i.vol : 0 }
-  const i = guess(p)
-  return i ? i.vol : 0
-}
-function guess (p) {
   const taken = new Set(peers().map(x => x.icon))
-  let best = null
-  for (const [n, i] of icons) if (!taken.has(n) && (!p.side || !i.side || i.side === p.side) && (!best || i.vol > best.vol)) best = i
-  return best
-}
-// Direction for 3D voice, or null for normal sound: while everyone can hear everyone, or when it isn't known.
-function angleOf (p) {
-  if (!game || game.open || p.test) return null
-  const i = p.icon ? icons.get(p.icon) : guess(p)
-  return i && typeof i.angle === 'number' ? i.angle : null
+  let v = 0
+  for (const [n, i] of icons) if (!taken.has(n) && (!p.side || !i.side || i.side === p.side)) v = Math.max(v, i.vol)
+  return v
 }
 function readIcons () {
   const now = Date.now()
@@ -78,7 +68,6 @@ function readIcons () {
     let i = icons.get(x.n)
     if (!i) icons.set(x.n, i = { track: new Track() })
     i.side = x.t; i.vol = Math.min(1, Math.max(0, Number(x.v) || 0)); i.at = now
-    i.angle = typeof x.a === 'number' && isFinite(x.a) ? x.a : null
     i.track.add(x.s)
   }
   // Out of sight: silent at once, but remember whose icon it was.
@@ -94,7 +83,7 @@ function sides () {
 function applyVolumes () {
   for (const p of peers()) {
     p.vol = Math.min(1, volumeOf(p))
-    if (p.out) p.out.set(p.vol, p.fast, angleOf(p))
+    if (p.rx) p.rx.volume(p.vol)
   }
 }
 function applyMute () { if (mic) mic.getAudioTracks().forEach(t => { t.enabled = !muted() }) }
@@ -135,7 +124,6 @@ function changed () {
 let soundBlocked = false
 async function playAll () {
   let blocked = false
-  for (const p of peers()) if (p.el && p.el.paused) p.el.play().catch(() => {})
   if (room && context().state !== 'running') {
     context().resume().catch(() => {})
     await sleep(200)
@@ -228,10 +216,7 @@ function voices () {
   if (meter && !muted() && meter() > 0.02) talkAt = now
   talking = !!room && !muted() && now - talkAt < 350
   for (const p of peers()) {
-    if (p.out) p.out.move()
-    let loud = false
-    if (p.fast && p.receiver) loud = (p.receiver.getSynchronizationSources()[0]?.audioLevel || 0) > 0.008
-    else if (p.rx) loud = now - p.rx.heard < 250
+    const loud = p.rx && now - p.rx.heard < 250
     if (loud) p.loudAt = now
     // Only people you can hear light up. Otherwise the page would reveal enemies who are out of range.
     p.talking = p.vol > 0 && now - (p.loudAt || 0) < 350
@@ -294,7 +279,7 @@ function details () {
     'Me: ' + (g ? (g.name || 'no name') + ', hero ' + (g.hero || '?') : '-'),
     'Match: ' + (g ? roster().map(x => x.n + '/' + (x.h || '?') + '/' + (x.s || '?')).join(', ') || 'none' : '-'),
     'Score: ' + (g && g.score ? g.score.join('-') : 'none') + ', open voice: ' + !!(g && g.open) + ', ending: ' + (g && typeof g.end === 'number' ? g.end + ' s' : 'no'),
-    ...peers().map(p => '  ' + p.name + (shownAs(p) ? ' (shown as ' + shownAs(p) + ')' : ' (name confirmed)') + ': ' + (p.side || 'unknown') + ', icon ' + (p.icon || 'not matched') + ', volume ' + Math.round(p.vol * 100) + '%, ' + (angleOf(p) === null ? 'no direction' : angleOf(p) + ' degrees') + ', ' + (p.fast ? 'fast relay' : 'backup relay')),
+    ...peers().map(p => '  ' + p.name + (shownAs(p) ? ' (shown as ' + shownAs(p) + ')' : ' (name confirmed)') + ': ' + (p.side || 'unknown') + ', icon ' + (p.icon || 'not matched') + ', volume ' + Math.round(p.vol * 100) + '%'),
     'Icons: ' + ([...icons].map(([n, i]) => n + '/' + i.side + '/' + Math.round(i.vol * 100) + '%').join(', ') || 'none'), navigator.userAgent].join('\n')
 }
 function draw () {

@@ -10,8 +10,7 @@ const clean = s => String(s || '').replace(/[\u0000-\u001f]/g, '').slice(0, 32)
 
 function apply () {
   for (const p of room ? room.peers.values() : []) {
-    if (p.el && p.el.paused) p.el.play().catch(() => {})
-    if (p.out) p.out.set(volume, p.fast)
+    if (p.rx) p.rx.volume(volume)
   }
 }
 async function join () {
@@ -27,7 +26,7 @@ async function join () {
     const an = context().createAnalyser(); context().createMediaStreamSource(mic).connect(an)
     const d = new Float32Array(an.fftSize); meter = () => { an.getFloatTimeDomainData(d); return Math.max(...d.map(Math.abs)) }
     const name = clean($('name').value) || 'Tester'
-    room = await openRoom(code, mic, () => ({ name, hero: '', test: true }), p => p.id, () => { apply(); draw() }, $('route').value !== 'backup')
+    room = await openRoom(code, mic, () => ({ name, hero: '', test: true }), p => p.id, () => { apply(); draw() })
     muted = false; apply()
     try { wake = await navigator.wakeLock.request('screen') } catch (e) {}
   } catch (e) {
@@ -45,12 +44,7 @@ async function leave () {
   wake = null; draw()
 }
 // Is sound arriving from this player right now?
-async function level (p) {
-  if (!p.fast) return p.rx && Date.now() - p.rx.heard < 700
-  let l = 0
-  ;(await p.pc.getStats()).forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'audio') l = s.audioLevel || 0 })
-  return l > 0.005
-}
+const level = p => p.rx && Date.now() - p.rx.heard < 700
 function draw () {
   $('form').hidden = !!room; $('inside').hidden = !room
   $('join').disabled = busy; $('join').textContent = busy ? 'Joining...' : 'Join room'
@@ -62,7 +56,7 @@ function draw () {
   $('info').textContent = room.info()
   $('peers').replaceChildren(...list.map(p => {
     const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('strong')
-    a.textContent = (clean(p.name) || 'Player') + (p.fast ? ' - fast relay' : p.rx ? ' - backup relay' : ' - no voice yet')
+    a.textContent = (clean(p.name) || 'Player') + (p.rx ? '' : ' - no voice')
     b.textContent = p.sound ? 'Sound arriving' : 'Silent'; b.className = p.sound ? 'on' : ''
     li.append(a, b); return li
   }))
@@ -77,7 +71,7 @@ document.addEventListener('visibilitychange', async () => { if (room && !documen
 every(400, async () => {
   if (!room) return
   micLevel = meter ? meter() : 0
-  for (const p of room.peers.values()) p.sound = await level(p).catch(() => false)
+  for (const p of room.peers.values()) p.sound = level(p)
   draw()
 })
 $('version').textContent = 'Version ' + VERSION

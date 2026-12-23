@@ -17,8 +17,7 @@ After that it joins and leaves by itself. The same file works on Windows and on 
 
 ## What it does
 
-- Voice is at full volume in the closest 40% of your range, then fades to silence at the edge. It is halved when the minimap marks someone as higher or lower than you. An enemy hidden on your minimap is silent.
-- 3D voice: with headphones, voices come from the player's direction. The mod reads your view cone on the minimap and learns its zero point from how you run. This stays on your PC.
+- Voice depends only on distance on your minimap: full volume next to someone, then a steady fade to silence at the edge of your range.
 - Everyone hears everyone before the match, in each buying phase, and for 15 seconds after the match.
 - The match ends when a Street Brawl team reaches 3, or at the end screen in other modes. Then the microphone and all voice connections close.
 - If Deadlock closes, voice stops after 15 seconds and the page shuts down after 2 minutes.
@@ -26,16 +25,15 @@ After that it joins and leaves by itself. The same file works on Windows and on 
 ## How it works
 
 - `mod/` reads only what Deadlock's interface already shows you. It does not read game memory or inject code.
-- The room code is made from the heroes on each team. Names can't be used, because Deadlock shows Steam nicknames.
+- The room code is made from the Steam account numbers and heroes in the match. The numbers are public IDs that stay on your PC. If they can't all be read, for example with bots, it uses the heroes alone. Names can't be used, because Deadlock shows Steam nicknames.
 - Each hero in the match has one seat. Others are refused. The page shows whether a player's name matches the one in your game.
-- Details tests whether Steam account numbers are readable. They stay on your PC and are only shown as a count and a short check.
-- `src/` is the voice page. Players find each other through public MQTT relays, which also carry backup voice. When Open Relay's free TURN server is reachable, voice moves to it because it is faster.
+- `src/` is the voice page. Players find each other and talk through public MQTT relays.
 - Messages are signed, and voice can only be decoded by seat holders, who are always shown on the page.
 - Deadlock doesn't say whose icon is whose. Players share only their own speed, and `src/match.js` compares it with the icons you can see. Positions are never sent to other players.
 
 ## Known limits
 
-- There is no sign-in. Someone who knows or guesses every hero in a match could pretend to be a player who doesn't use ProxLock.
+- There is no sign-in. A determined person who knows exactly who is in a match could pretend to be a player who doesn't use ProxLock.
 - The free relays can see your IP address, but other players can't. The relays are meant for light use and can be slow, limited or unavailable.
 - Valve has not published rules for interface mods. Use at your own risk.
 

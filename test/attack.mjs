@@ -9,12 +9,12 @@ http.createServer((q, r) => { const f = path.join('docs', q.url.split('?')[0]); 
 const b = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] })
 let bad = 0; const check = (n, ok, x = '') => { console.log(ok ? 'PASS' : 'FAIL', n, x); if (!ok) bad++ }
 const sleep = ms => new Promise(r => setTimeout(r, ms)), until = async (f, ms = 15000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f().catch(() => false)) return true; await sleep(150) } return false }
-const Q = '?broker=ws://localhost:9001&turn=off', room = 'AAAA-BBBB-CCCC-DDDD', roster = [{ n: 'Amy', h: '84', s: 'friend' }, { n: 'Bob', h: '13', s: 'enemy' }, { n: 'Cat', h: '25', s: 'enemy' }]
+const Q = '?broker=ws://localhost:9001', room = 'AAAA-BBBB-CCCC-DDDD', roster = [{ n: 'Amy', h: '84', s: 'friend' }, { n: 'Bob', h: '13', s: 'enemy' }, { n: 'Cat', h: '25', s: 'enemy' }]
 const page = async (url, fast) => { const c = await b.newContext({ permissions: ['microphone'] }); await c.route('https://api.deadlock-api.com/**', r => r.abort()); if (fast) await c.addInitScript(() => { window.close = () => { window.__closed = 1 }; const n = Date.now; window.__skip = 0; Date.now = () => n() + window.__skip }); const p = await c.newPage(); await p.goto('http://localhost:8080/' + url); return p }
 const evil = await page('evil.html' + Q)
 // A game link that the attacker (or a real mod) controls.
 const drive = (p, pair, state) => p.evaluate(async ([pair, state]) => { window.__st = state; if (window.__l) return; window.__l = await X.L.openLink(pair, 'game', 'tab', d => { window.__tab = d }, () => {}); setInterval(() => window.__st && window.__l.send(window.__st), 400) }, [pair, state])
-const base = { ver: '1.6', room, muted: false, left: false, hero: '84', name: 'Amy', heroes: { 84: 'friend', 13: 'enemy', 25: 'enemy' }, roster, icons: [], speed: 0, open: true, end: null, score: null }
+const base = { ver: '1.7', room, muted: false, left: false, hero: '84', name: 'Amy', heroes: { 84: 'friend', 13: 'enemy', 25: 'enemy' }, roster, icons: [], speed: 0, open: true, end: null, score: null }
 
 const bad1 = 'b'.repeat(32); const v = await page('index.html' + Q + '#pair=' + bad1, true); await drive(evil, bad1, base); await sleep(4000)
 check("stranger's link: mic stays off, page asks", (await v.textContent('#live')) === 'Microphone off' && await v.isVisible('#linkCard'))
