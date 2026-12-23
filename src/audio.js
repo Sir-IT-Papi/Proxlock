@@ -16,7 +16,8 @@ export function context () { return ctx || (ctx = new AudioContext({ sampleRate:
 export async function sender (stream, active, onPacket) {
   const c = context(), url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }))
   try { await c.audioWorklet.addModule(url) } finally { URL.revokeObjectURL(url) }
-  let frames = [], quiet = 0, time = 0, floor = 0.002, closed = false
+  let frames = [], quiet = 999, time = 0, floor = 0.002, closed = false
+  const before = [] // the last moments before someone speaks, so the first sound isn't cut off
   const encoder = new AudioEncoder({
     output: chunk => {
       const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b); frames.push(b)
@@ -31,10 +32,18 @@ export async function sender (stream, active, onPacket) {
     let sum = 0
     for (const x of data) sum += x * x
     const level = Math.sqrt(sum / data.length)
-    // Follow the background noise, so a constant hum doesn't count as talking.
-    floor = level < floor ? level * 0.2 + floor * 0.8 : Math.min(0.02, floor * 1.002 + 1e-6)
-    quiet = level > Math.max(0.004, floor * 2.5) ? 0 : quiet + 1
-    if (!active() || quiet > 25) { if (frames.length) { onPacket(frames); frames = [] } return }
+    // Learn the background noise only while nobody talks, so the limit can't creep up during a long sentence.
+    const limit = Math.min(0.012, Math.max(0.0025, floor * 1.6))
+    floor = level < floor ? level * 0.2 + floor * 0.8 : level < limit ? floor * 0.98 + level * 0.02 : Math.min(0.02, floor * 1.0005)
+    quiet = level > limit ? 0 : quiet + 1
+    if (!active() || quiet > 75) { // 1.5 seconds of quiet
+      if (frames.length) { onPacket(frames); frames = [] }
+      before.push(data); if (before.length > 3) before.shift()
+      return
+    }
+    for (const x of [...before.splice(0), data]) encode(x)
+  }
+  function encode (data) {
     const a = new AudioData({ format: 'f32-planar', sampleRate: RATE, numberOfFrames: FRAME, numberOfChannels: 1, timestamp: time, data })
     time += 20000
     encoder.encode(a); a.close()
@@ -66,12 +75,12 @@ export class Receiver {
     a.copyTo(buf.getChannelData(0), { planeIndex: 0, format: 'f32-planar' }); a.close()
     if (c.state !== 'running') return
     // Hold a little sound back to cover uneven delivery. Drop some if it ever piles up.
-    if (this.next < c.currentTime + 0.02) this.next = c.currentTime + 0.16
+    if (this.next < c.currentTime + 0.02) this.next = c.currentTime + 0.2
     if (this.next > c.currentTime + 0.7) return
     const s = c.createBufferSource(); s.buffer = buf; s.connect(this.gain); s.start(this.next)
     this.next += buf.duration
   }
   close () { if (this.decoder.state !== 'closed') this.decoder.close(); this.gain.disconnect() }
-  // Glides between steps, because distances arrive a few times a second.
-  volume (v) { this.gain.gain.setTargetAtTime(v, context().currentTime, 0.12) }
+  // Glides to a new volume in about 0.7 seconds, because distances arrive only a few times a second. Mute is instant.
+  volume (v, now) { this.gain.gain.setTargetAtTime(v, context().currentTime, now ? 0.02 : 0.23) }
 }

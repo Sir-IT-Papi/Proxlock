@@ -10,14 +10,14 @@ Status: test version. It passes simulated matches, but not every part has been c
 
 1. Open the ProxLock page and click **Download mod**. The page writes its own address into the file.
 2. Put `pak90_dir.vpk` in `Deadlock/game/citadel/addons`.
-3. If you have never used mods, add the three `gameinfo.gi` lines shown on the page.
+3. If you have never used mods, open "First time using mods?" on the page. It adds the needed lines to your own `gameinfo.gi`, without uploading it.
 4. In the Hideout, press Escape and click **Open voice page**. Check that the code matches, click the link button, and allow the microphone.
 
 After that it joins and leaves by itself. The same file works on Windows and on Linux with Proton.
 
 ## What it does
 
-- Voice depends only on distance on your minimap: full volume next to someone, then a steady fade to silence at the edge of your range.
+- Voice depends only on distance on your minimap: full volume next to someone, then a fade to 5% at the edge of your range. If someone goes out of sight or leaves the range, you hear them for 2 more seconds.
 - Everyone hears everyone before the match, in each buying phase, and for 15 seconds after the match.
 - The match ends when a Street Brawl team reaches 3, or at the end screen in other modes. Then the microphone and all voice connections close.
 - If Deadlock closes, voice stops after 15 seconds and the page shuts down after 2 minutes.
@@ -31,10 +31,10 @@ After that it joins and leaves by itself. The same file works on Windows and on 
 - Messages are signed, and voice can only be decoded by seat holders, who are always shown on the page.
 - Deadlock doesn't say whose icon is whose. Players share only their own speed, and `src/match.js` compares it with the icons you can see. Positions are never sent to other players.
 
-## Known limits
+## Good to know
 
-- There is no sign-in. A determined person who knows exactly who is in a match could pretend to be a player who doesn't use ProxLock.
-- The free relays can see your IP address, but other players can't. The relays are meant for light use and can be slow, limited or unavailable.
+- Other players can't see your IP address. The free public relays that carry the voice can, like any website you visit.
+- The relays are meant for light use, so they can be slow or unavailable.
 - Valve has not published rules for interface mods. Use at your own risk.
 
 ## Development

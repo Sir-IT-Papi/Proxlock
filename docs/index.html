@@ -82,19 +82,35 @@ pre{background:var(--well);padding:12px;border-radius:6px;overflow:auto;margin:8
       <ol>
         <li>Download the mod file below.</li>
         <li>Put it in <code>Deadlock/game/citadel/addons</code>. Create the lowercase <code>addons</code> folder if needed.</li>
-        <li>If you have never used mods, add the three lines shown below to <code>gameinfo.gi</code>.</li>
+        <li>If you have never used mods, follow "First time using mods?" below.</li>
         <li>Start Deadlock, press Escape and click "Open voice page".</li>
       </ol>
-      <details><summary>Lines for gameinfo.gi</summary>
-        <p style="margin-top:8px">Keep a copy of the file first. Under <code>SearchPaths</code>, add these directly above <code>Game citadel</code>:</p>
-<pre>Game    citadel/addons
-Mod     citadel
-Write   citadel</pre>
-      </details>
     </section>
     <section>
       <div class="row"><div><h2 style="margin:0">Mod file</h2><span class="soft">Same file for Windows and Linux</span></div><button id="download">Download mod</button></div>
       <p id="dlError" role="alert" style="margin:0"></p>
+    </section>
+    <section>
+      <details id="first"><summary>First time using mods?</summary>
+        <p style="margin-top:10px">Deadlock only loads mods after a small change to a file named <code>gameinfo.gi</code>. This page makes the change for you. Your file is not uploaded.</p>
+        <ol>
+          <li>Close Deadlock. In Steam, right-click Deadlock, then choose Manage and Browse local files. Open the <code>game</code> folder, then <code>citadel</code>.</li>
+          <li>Find <code>gameinfo.gi</code> and make a copy of it as a backup.</li>
+          <li>Choose that file here: <button id="giPick">Choose my gameinfo.gi</button><input id="giFile" type="file" accept=".gi" hidden>
+            <div id="giResult" role="status" class="soft" style="margin-top:6px"></div></li>
+          <li>Move the downloaded <code>gameinfo.gi</code> into the <code>citadel</code> folder and replace the old one. The name must be exactly <code>gameinfo.gi</code>, without a number like (1).</li>
+          <li>In the same folder, create a folder named <code>addons</code>, all lowercase.</li>
+          <li>Click "Download mod" above and put <code>pak90_dir.vpk</code> in the <code>addons</code> folder.</li>
+          <li>Start Deadlock, press Escape and click "Open voice page".</li>
+        </ol>
+        <p class="soft">A Deadlock update can undo this. If ProxLock disappears after an update, do steps 1 to 4 again with the new file.</p>
+        <details><summary>Prefer to edit it yourself?</summary>
+          <p style="margin-top:8px">Under <code>SearchPaths</code>, add these lines directly above <code>Game citadel</code>:</p>
+<pre>Game    citadel/addons
+Mod     citadel
+Write   citadel</pre>
+        </details>
+      </details>
     </section>
     <section>
       <details id="more"><summary>Details for testing</summary>
@@ -105,11 +121,11 @@ Write   citadel</pre>
     <section>
       <h2>Before you use it</h2>
       <p>All voice goes through free public relays, so other players can't see your IP address. The relays can see it. Voice can only be decoded by the people shown on this page.</p>
-      <p>There is no sign-in. A determined person who knows exactly who is in your match could pretend to be a player who doesn't use ProxLock. Deadlock shows Steam nicknames, so a name that differs from your game is normal for friends, but be careful with strangers. If you see someone who shouldn't be there, use Leave voice.</p>
+      <p>There is no sign-in, so check that everyone shown on this page is someone you expect in your match. Deadlock shows Steam nicknames, so a name that differs from your game is normal for friends, but be careful with strangers. If you see someone who shouldn't be there, use Leave voice.</p>
       <p style="margin:0">Valve has not published rules for interface mods. Use it at your own risk. Hero artwork belongs to Valve and is loaded from deadlock-api.com.</p>
     </section>
   </div>
 </main>
-<script src="voice.js?v=1.7"></script>
+<script src="voice.js?v=1.8-2"></script>
 </body>
 </html>

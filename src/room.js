@@ -34,9 +34,9 @@ export async function openRoom (code, mic, me, seatOf, onChange) {
     c.on('message', async (topic, data) => {
       if (closed || data.length > 20000) return
       try {
-        if (topic.endsWith('v')) return await hear(new Uint8Array(data))
+        if (topic.endsWith('v')) return hear(new Uint8Array(data))
         const { p: body, s, b } = JSON.parse(dec.decode(await unseal(key, data))), m = JSON.parse(body)
-        if (m.from === tag) { if (b === i && sent.has(m.q)) rtt[i] = Date.now() - sent.get(m.q); return }
+        if (m.from === tag) { if (b === i && sent.has(m.q)) { const x = Date.now() - sent.get(m.q); rtt[i] = Math.round(rtt[i] === null ? x : rtt[i] * 0.7 + x * 0.3) } return }
         if (!TAG.test(m.from) || !fresh(m.from, m.q, true)) return
         let p = known.get(m.from)
         const check = p ? p.verify : m.k === 'hi' ? await openIdentity(m.from, m.sp) : null
@@ -74,7 +74,7 @@ export async function openRoom (code, mic, me, seatOf, onChange) {
     if (m.k === 'bye') { const h = history.get(p.id); if (h) h.left = true; return forget(p) }
     if (m.k === 'hi') {
       const isNew = !p.name
-      p.name = String(m.name || ''); p.hero = String(m.hero || ''); p.test = m.test === true
+      p.name = String(m.name || ''); p.hero = String(m.hero || ''); p.test = m.test === true; p.range = Number(m.range) || 0
       p.up = Array.isArray(m.up) ? m.up : []; p.have = m.have && typeof m.have === 'object' ? m.have : {}
       seats(); if (isNew) hello()
       return
@@ -129,13 +129,20 @@ export async function openRoom (code, mic, me, seatOf, onChange) {
 
   // ---- voice ----
   // The quickest server that everyone is on. If there isn't one, use all of them.
+  let route = -1
   function routes () {
     const list = [...peers.values()], mine = up().sort((a, b) => (rtt[a] ?? 9e9) - (rtt[b] ?? 9e9))
     const shared = mine.filter(i => list.every(p => p.up.includes(i)))
-    return shared.length ? [shared[0]] : mine
+    if (!shared.length) return mine
+    // Stay on one server unless it gets clearly slower. Switching in the middle of a sentence mixes up the packets.
+    if (!shared.includes(route) || (rtt[route] ?? 9e9) > (rtt[shared[0]] ?? 0) * 1.5 + 80) route = shared[0]
+    return [route]
   }
   // Packet: sender tag 8, key number 1, packet number 4, sealed sound, signature 64.
-  async function speak (frames) {
+  // One packet after the other, so they can't overtake each other.
+  let sending = Promise.resolve()
+  const speak = frames => { sending = sending.then(() => sendVoice(frames)).catch(() => {}) }
+  async function sendVoice (frames) {
     if (!voice || closed) return
     const v = voice, inner = new Uint8Array(frames.reduce((n, f) => n + 2 + f.length, 0)), iv = new DataView(inner.buffer)
     let o = 0
@@ -146,7 +153,11 @@ export async function openRoom (code, mic, me, seatOf, onChange) {
     const body = join(headBytes, await seal(v.key, inner)), packet = join(body, await self.sign(body))
     for (const i of routes()) if (clients[i].connected) clients[i].publish(base + 'v', packet)
   }
-  async function hear (d) {
+  function hear (d) {
+    const p = d.length > 8 && peers.get(hex(d.slice(0, 8)))
+    if (p) p.queue = (p.queue || Promise.resolve()).then(() => hearVoice(d)).catch(() => {})
+  }
+  async function hearVoice (d) {
     if (d.length < 13 + 28 + 64) return
     const p = peers.get(hex(d.slice(0, 8)))
     if (!p || !p.rx) return

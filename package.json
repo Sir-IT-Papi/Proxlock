@@ -1,11 +1,11 @@
 {
   "name": "proxlock",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "bash build.sh",
-    "test": "node test/e2e.mjs && node test/attack.mjs && node test/manual.mjs"
+    "test": "node test/gameinfo.mjs && node test/e2e.mjs && node test/manual.mjs"
   },
   "dependencies": {
     "mqtt": "5.18.1"

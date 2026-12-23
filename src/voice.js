@@ -5,6 +5,7 @@ import { every, sleep } from './timer.js'
 import { Track, assign } from './match.js'
 import { hero as heroInfo, loadHeroes } from './heroes.js'
 import { patchMod } from './patch.js'
+import { enableMods } from './gameinfo.js'
 import { VERSION } from './version.js'
 
 const $ = id => document.getElementById(id)
@@ -62,17 +63,33 @@ function volumeOf (p) {
   for (const [n, i] of icons) if (!taken.has(n) && (!p.side || !i.side || i.side === p.side)) v = Math.max(v, i.vol)
   return v
 }
+const HOLD = 2000, FAINT = 0.05
 function readIcons () {
-  const now = Date.now()
+  const now = Date.now(), all = Array.isArray(game.all) ? game.all : null, seen = new Set()
   for (const x of Array.isArray(game.icons) ? game.icons.slice(0, 24) : []) {
     let i = icons.get(x.n)
-    if (!i) icons.set(x.n, i = { track: new Track() })
-    i.side = x.t; i.vol = Math.min(1, Math.max(0, Number(x.v) || 0)); i.at = now
-    i.track.add(x.s)
+    if (!i) icons.set(x.n, i = { track: new Track(), born: now, vol: 0, last: 0, live: 0, lost: 0 })
+    seen.add(x.n)
+    i.side = x.t; i.at = now; i.track.add(x.s)
+    const v = Math.min(1, Number(x.v) || 0)
+    if (v > 0) { i.live = i.last = v; i.lost = 0; continue }
+    if (v < 0) i.last = 0 // teammates are switched off: no hold
+    // Just left the range: stay faint for a moment, in case they come back.
+    if (!i.lost) { i.lost = now; i.last = Math.min(i.last, FAINT) }
+    i.live = 0
   }
-  // Out of sight: silent at once, but remember whose icon it was.
-  for (const [n, i] of icons) { if (i.at !== now) i.vol = 0; if (now - i.at > 180000) icons.delete(n) }
+  for (const [n, i] of icons) {
+    if (seen.has(n)) continue
+    // Out of sight: keep the last volume for a moment. It stays frozen, so it can't be used to follow someone.
+    if (!i.lost) i.lost = now
+    i.live = 0
+    // The game threw this icon away, for example after a death. A newer one on the same team takes over at once.
+    if (all && !all.includes(n) && (now - i.lost > HOLD || [...icons].some(([m, j]) => seen.has(m) && j.side === i.side && j.born > i.born && j.born >= i.at))) icons.delete(n)
+    else if (now - i.at > 180000) icons.delete(n)
+  }
+  holdIcons()
 }
+function holdIcons () { const now = Date.now(); for (const i of icons.values()) i.vol = i.live || (i.lost && now - i.lost < HOLD ? i.last : 0) }
 function sides () {
   const list = Object.values((game && game.heroes) || {}), count = { friend: 0, enemy: 0 }
   for (const x of list) if (x in count) count[x]++
@@ -83,11 +100,11 @@ function sides () {
 function applyVolumes () {
   for (const p of peers()) {
     p.vol = Math.min(1, volumeOf(p))
-    if (p.rx) p.rx.volume(p.vol)
+    if (p.rx) p.rx.volume(p.vol, p.muted)
   }
 }
 function applyMute () { if (mic) mic.getAudioTracks().forEach(t => { t.enabled = !muted() }) }
-const myHello = () => ({ hero: isHero(game && game.hero) ? game.hero : '', name: clean(game && game.name) })
+const myHello = () => ({ hero: isHero(game && game.hero) ? game.hero : '', name: clean(game && game.name), range: Number(game && game.range) || 0 })
 
 async function enter (code) {
   busy = true
@@ -179,7 +196,7 @@ function tell () {
   link.send({
     ver: VERSION, mic: micState, snd: !soundBlocked, muted: muted(), room: roomCode, cmd, talking,
     info: (room ? room.info() : 'not in a room').slice(0, 500), refused: room ? room.refused() : 0,
-    peers: peers().slice(0, 12).map(p => ({ n: p.name, i: p.icon, v: Math.round(p.vol * 100), t: !!p.talking, h: p.hero, s: p.side, m: p.muted, q: shownAs(p) }))
+    peers: peers().slice(0, 12).map(p => ({ n: p.name, r: p.range, i: p.icon, v: Math.round(p.vol * 100), t: !!p.talking, h: p.hero, s: p.side, m: p.muted, q: shownAs(p) }))
   })
 }
 // Mute and leave are shared: the page shows the change at once and the mod confirms it.
@@ -212,6 +229,7 @@ async function shutDown () {
 
 // ---- who is talking ----
 function voices () {
+  holdIcons(); applyVolumes()
   const now = Date.now()
   if (meter && !muted() && meter() > 0.02) talkAt = now
   talking = !!room && !muted() && now - talkAt < 350
@@ -276,10 +294,10 @@ function details () {
   return ['ProxLock page ' + VERSION + ', mod ' + (g ? g.ver || 'older than 1.2' : 'not connected') + ', ' + new Date().toISOString(),
     'Room: ' + (roomCode || 'none') + (ended ? ' (ended)' : '') + ', mic: ' + micState + (muted() ? ' muted' : ''),
     'Link servers: ' + online + '/3', 'Voice: ' + (room ? room.info() + '. Refused ' + room.refused() : 'off'),
-    'Me: ' + (g ? (g.name || 'no name') + ', hero ' + (g.hero || '?') : '-'),
+    'Me: ' + (g ? (g.name || 'no name') + ', hero ' + (g.hero || '?') + ', range ' + (g.range || '?') + '%' : '-'),
     'Match: ' + (g ? roster().map(x => x.n + '/' + (x.h || '?') + '/' + (x.s || '?')).join(', ') || 'none' : '-'),
     'Score: ' + (g && g.score ? g.score.join('-') : 'none') + ', open voice: ' + !!(g && g.open) + ', ending: ' + (g && typeof g.end === 'number' ? g.end + ' s' : 'no'),
-    ...peers().map(p => '  ' + p.name + (shownAs(p) ? ' (shown as ' + shownAs(p) + ')' : ' (name confirmed)') + ': ' + (p.side || 'unknown') + ', icon ' + (p.icon || 'not matched') + ', volume ' + Math.round(p.vol * 100) + '%'),
+    ...peers().map(p => '  ' + p.name + (shownAs(p) ? ' (shown as ' + shownAs(p) + ')' : ' (name confirmed)') + ': ' + (p.side || 'unknown') + ', icon ' + (p.icon || 'not matched') + ', volume ' + Math.round(p.vol * 100) + '%, their range ' + (p.range || '?') + '%'),
     'Icons: ' + ([...icons].map(([n, i]) => n + '/' + i.side + '/' + Math.round(i.vol * 100) + '%').join(', ') || 'none'), navigator.userAgent].join('\n')
 }
 function draw () {
@@ -335,6 +353,25 @@ $('download').onclick = $('download2').onclick = async () => {
     const a = document.createElement('a'); a.href = url; a.download = 'pak90_dir.vpk'; a.click()
     setTimeout(() => URL.revokeObjectURL(url), 60000)
   } catch (e) { $('dlError').textContent = 'The mod could not be prepared: ' + e.message }
+}
+
+// The chosen file is read and changed in this browser. It is never uploaded.
+$('giPick').onclick = () => $('giFile').click()
+$('giFile').onchange = async e => {
+  const f = e.target.files[0], out = $('giResult')
+  e.target.value = ''
+  if (!f) return
+  try {
+    if (f.size > 1000000) throw new Error('This is not a Deadlock gameinfo.gi file.')
+    // One character per byte, so nothing else in the file can change.
+    const bytes = new Uint8Array(await f.arrayBuffer()), text = Array.from(bytes, b => String.fromCharCode(b)).join('')
+    const r = enableMods(text)
+    if (r.state === 'ready') { out.textContent = 'Mods are already turned on in this file. You can skip to step 5.'; return }
+    const url = URL.createObjectURL(new Blob([Uint8Array.from(r.text, c => c.charCodeAt(0))], { type: 'application/octet-stream' }))
+    const a = document.createElement('a'); a.href = url; a.download = 'gameinfo.gi'; a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 60000)
+    out.textContent = 'Your fixed gameinfo.gi was downloaded. Continue with step 4.'
+  } catch (x) { out.textContent = x.message }
 }
 
 async function start () {

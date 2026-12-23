@@ -1,7 +1,7 @@
-// ProxLock 1.7. Reads only what Deadlock's own interface shows this player.
+// ProxLock 1.8. Reads only what Deadlock's own interface shows this player.
 (function () {
   "use strict";
-  var TAG = "[ProxLock] ", VERSION = "1.7";
+  var TAG = "[ProxLock] ", VERSION = "1.8";
   var SITE = "PROXLOCK_SITE_~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~".replace(/\s+$/, "");
   var ready = SITE.indexOf("PROXLOCK_SITE_") !== 0;
   var ctx = $.GetContextPanel(), hud = ctx, cache = {}, ui = {}, bridge = null;
@@ -60,13 +60,13 @@
     return isFinite(x) && isFinite(y) && w > 0 && h > 0 ? { x: x, y: y } : null;
   }
 
-  // Full volume in the inner third of the range, because players side by side still measure about 3% apart.
-  // Then a steady fade, so every few steps make a difference, to silence at the edge.
+  // Full volume up to 3.2% away, because players side by side still measure about 3% apart. Then it falls quickly
+  // at first and slowly later, so nearby voices stand out in a fight. 5% is the quietest level inside the range.
   function volume(dist, range) {
-    var full = range * 0.32;
+    var full = Math.min(3.2, range * 0.5);
     if (dist >= range) return 0;
     if (dist <= full) return 1;
-    return Math.pow((range - dist) / (range - full), 1.2);
+    return Math.max(0.05, Math.pow((range - dist) / (range - full), 2));
   }
 
   function inHideout() {
@@ -89,12 +89,13 @@
   function readMap() {
     var map = game("hud_minimap");
     if (!map) return null;
-    var out = { me: null, mySpeed: 0, others: [], total: 0 }, t = now(), live = [];
+    var out = { me: null, mySpeed: 0, others: [], total: 0, all: [] }, t = now(), live = [];
     byClass(map, "player").forEach(function (panel) {
       if (!has(panel, "map_button")) return;
       var o = icons.filter(function (x) { return x.panel === panel; })[0] || { panel: panel, n: nextIcon++, track: [] };
       live.push(o); out.total++;
       var local = has(panel, "localplayer"), seen = local || has(panel, "active"), pos = seen ? centre(panel, map) : null;
+      if (!local) out.all.push(o.n);
       if (!pos) { o.track = []; return; } // hidden from this player, so ignored
       o.track.push({ t: t, x: pos.x, y: pos.y });
       while (o.track.length > 2 && t - o.track[1].t >= 1000) o.track.shift();
@@ -109,7 +110,8 @@
     if (out.me) out.others.forEach(function (o) {
       var dx = o.pos.x - out.me.x, dy = o.pos.y - out.me.y;
       o.dist = Math.sqrt(dx * dx + dy * dy) * 100;
-      o.vol = o.team === "friend" && !set.team ? 0 : volume(o.dist, set.range);
+      o.off = o.team === "friend" && !set.team;
+      o.vol = o.off ? 0 : volume(o.dist, set.range);
     });
     return out;
   }
@@ -510,7 +512,8 @@
     ui.state = {
       ver: VERSION, room: left === 0 || leftKey ? "" : code, left: !!leftKey, muted: set.muted, ack: ack, hero: who.hero, name: who.me, heroes: who.heroes, roster: who.list,
       speed: m && m.mySpeed !== null ? round(m.mySpeed) : null,
-      icons: m && m.me ? m.others.map(function (o) { return { n: o.n, t: o.team, v: Math.round(o.vol * 100) / 100, s: o.speed === null ? null : round(o.speed) }; }) : [],
+      icons: m && m.me ? m.others.map(function (o) { return { n: o.n, t: o.team, v: o.off ? -1 : Math.round(o.vol * 100) / 100, s: o.speed === null ? null : round(o.speed) }; }) : [],
+      range: set.range, all: m && m.me ? m.all : null,
       theme: set.theme, score: score, end: code && left !== null ? Math.ceil(left) : null,
       // Everyone hears everyone before the match, in every buying phase and in the last 15 seconds.
       open: left !== null || hudHas(["GameStatePreGame", "GameStatePreGameWait", "PreGameHeroDraft", "StreetBrawlBuyPhase"])
@@ -550,7 +553,7 @@
       "Players: " + who.list.map(function (x) { return x.n + "/" + (x.h || "?") + "/" + (x.s || "?"); }).join(", "),
       "Me: " + (who.me || "name not found") + "   hero " + (who.hero || "?") + "   " + (m && m.me ? (m.me.x * 100).toFixed(1) + ", " + (m.me.y * 100).toFixed(1) : "no position") + "   range " + set.range + "%",
       "Steam accounts: " + accountText(who.list.length),
-      "Voice: " + (t && t.info || "none") + (t && t.refused ? "   refused " + t.refused : "")];
+      "Voice: " + (t && t.info || "none") + (t && t.refused ? "   refused " + t.refused : "") + (t && t.room ? "   Ranges: me " + set.range + "%" + t.peers.map(function (p) { return ", " + p.n + " " + (p.r || "?") + "%"; }).join("") : "")];
     if (m && m.me) m.others.slice().sort(function (a, b) { return a.dist - b.dist; }).slice(0, 7).forEach(function (o) {
       var owner = t && t.room ? t.peers.filter(function (p) { return p.i === o.n; })[0] : null;
       L.push((o.team || "unknown") + " icon " + o.n + ": " + o.dist.toFixed(1) + "% away, vol " + Math.round(o.vol * 100) + "%" + (owner ? " = " + owner.n : ""));
