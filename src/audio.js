@@ -1,5 +1,5 @@
 // Small Opus packets, sent only while you speak.
-const RATE = 48000, FRAME = 960, PACK = 3
+const RATE = 48000, FRAME = 960, PACK = 5
 const WORKLET = `registerProcessor('px-mic', class extends AudioWorkletProcessor {
   constructor () { super(); this.b = new Float32Array(${FRAME}); this.n = 0 }
   process (inputs) {
@@ -12,11 +12,11 @@ let ctx = null
 export const supported = () => typeof AudioEncoder === 'function' && typeof AudioDecoder === 'function' && typeof AudioWorkletNode === 'function'
 export function context () { return ctx || (ctx = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' })) }
 
-// onPacket(frames) gets up to 60 ms of voice. active() says whether anyone needs it.
-export async function sender (stream, active, onPacket) {
+// onPacket(frames) gets up to 100 ms of voice. onPause() is called when the speaker goes quiet. active() says whether anyone needs it.
+export async function sender (stream, active, onPacket, onPause) {
   const c = context(), url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }))
   try { await c.audioWorklet.addModule(url) } finally { URL.revokeObjectURL(url) }
-  let frames = [], quiet = 999, time = 0, floor = 0.002, closed = false
+  let frames = [], quiet = 999, time = 0, floor = 0.002, closed = false, talking = false
   const before = [] // the last moments before someone speaks, so the first sound isn't cut off
   const encoder = new AudioEncoder({
     output: chunk => {
@@ -38,9 +38,11 @@ export async function sender (stream, active, onPacket) {
     quiet = level > limit ? 0 : quiet + 1
     if (!active() || quiet > 75) { // 1.5 seconds of quiet
       if (frames.length) { onPacket(frames); frames = [] }
+      if (talking) { talking = false; onPause() }
       before.push(data); if (before.length > 3) before.shift()
       return
     }
+    talking = true
     for (const x of [...before.splice(0), data]) encode(x)
   }
   function encode (data) {
@@ -57,14 +59,20 @@ export class Receiver {
     const c = context()
     this.gain = c.createGain(); this.gain.gain.value = 0; this.gain.connect(c.destination)
     this.next = 0; this.time = 0; this.seq = -1; this.heard = 0
+    this.got = 0; this.lost = 0; this.gap = 0 // voice quality, shown in Details
     this.make()
   }
   make () {
     this.decoder = new AudioDecoder({ output: a => this.play(a), error: () => {} })
     this.decoder.configure({ codec: 'opus', sampleRate: RATE, numberOfChannels: 1 })
   }
-  push (seq, frames) {
-    if (seq <= this.seq) return // repeated or too late
+  // Each packet repeats the one before it. old = how many of its frames are that repeat.
+  push (seq, frames, old) {
+    if (seq <= this.seq) return // the same packet from the second relay, or too late
+    const missed = this.seq < 0 ? 0 : seq - this.seq - 1
+    this.got++; if (missed) this.lost += old ? missed - 1 : missed
+    this.first = !old // first packet after a pause
+    if (!missed || this.seq < 0) frames = frames.slice(old)
     this.seq = seq
     if (this.decoder.state === 'closed') this.make()
     for (const data of frames) { this.decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: this.time, data })); this.time += 20000 }
@@ -74,6 +82,8 @@ export class Receiver {
     const c = context(), n = a.numberOfFrames, buf = c.createBuffer(1, n, a.sampleRate)
     a.copyTo(buf.getChannelData(0), { planeIndex: 0, format: 'f32-planar' }); a.close()
     if (c.state !== 'running') return
+    if (!this.first && this.next && this.next < c.currentTime) this.gap = Math.max(this.gap, c.currentTime - this.next)
+    this.first = false
     // Hold a little sound back to cover uneven delivery. Drop some if it ever piles up.
     if (this.next < c.currentTime + 0.02) this.next = c.currentTime + 0.2
     if (this.next > c.currentTime + 0.7) return
@@ -81,6 +91,7 @@ export class Receiver {
     this.next += buf.duration
   }
   close () { if (this.decoder.state !== 'closed') this.decoder.close(); this.gain.disconnect() }
-  // Glides to a new volume in about 0.7 seconds, because distances arrive only a few times a second. Mute is instant.
-  volume (v, now) { this.gain.gain.setTargetAtTime(v, context().currentTime, now ? 0.02 : 0.23) }
+  quality () { return 'lost ' + (100 * this.lost / Math.max(1, this.got + this.lost)).toFixed(1) + '%, longest gap ' + Math.round(this.gap * 1000) + ' ms' }
+  // Follows a new volume in about 0.2 seconds, without a click. Mute is instant.
+  volume (v, now) { this.gain.gain.setTargetAtTime(v, context().currentTime, now ? 0.02 : 0.07) }
 }

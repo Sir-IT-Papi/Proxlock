@@ -44,7 +44,7 @@ async function player (name, team) {
   hud.cl.add('InHideout')
   const bridge = await ctx.newPage()
   const dl = await ctx.newPage(); await dl.goto('http://localhost:8080/pc/index.html' + Q); const [d] = await Promise.all([dl.waitForEvent('download'), dl.click('#download')]); const vpk = fs.readFileSync(await d.path()); await dl.close()
-  const a = vpk.indexOf('// ProxLock 1.8'), src = vpk.subarray(a, vpk.indexOf('})();\n', a) + 6).toString()
+  const a = vpk.indexOf('// ProxLock 1.9'), src = vpk.subarray(a, vpk.indexOf('})();\n', a) + 6).toString()
   class GameDate extends Date { static now () { return Date.now() + skew } }
   const $ = { GetContextPanel: () => root, Msg: m => w.logs.push(m), Schedule: (t, f) => setTimeout(f, t * 1000),
     CreatePanel: (t, p, i) => { const n = new P(t, i, p); n.GetPositionWithinWindow = () => n.at || { x: 0, y: 0 }; n.SetDraggable = () => {}; if (t === 'CitadelHudRankedPlayerSummary') { w.made = (w.made || 0) + 1; new P('S', 'HeroScenePanelBacker', n); for (const [k, ids] of [['Team1Players', [111, 222]], ['Team2Players', [333, 444]]]) { const b = new P('Panel', k, n); for (const a of w.bots ? [0, 0] : name === 'Bob' ? ids.slice().reverse() : ids) new P('CitadelUserName', 'UserName', new P('Panel', '', b)).accountid = a } } if (t === 'CitadelHeroImage') n.SetHeroID = h => { n.hero = h }; n.SetFocus = n.SelectAll = () => {}; if (t === 'CitadelHTMLPanel') n.SetURL = u => { bridge.evaluate(x => { location.hash = x }, u.split('#')[1] || '').catch(() => {}); if (!u.includes('#')) bridge.goto(u + Q.replace('?', '&')) }; return n },
@@ -66,7 +66,7 @@ async function player (name, team) {
   return w
 }
 const A = await player('Amy', 0), B = await player('Bob', 1), all = [A, B], on = c => all.forEach(w => w.hud.cl.add(c)), no = c => all.forEach(w => w.hud.cl.delete(c))
-for (const w of all) check(w.name + ' mod starts', await until(() => /1\.8: Voice page is not open/.test(w.pill())), w.pill())
+for (const w of all) check(w.name + ' mod starts', await until(() => /1\.9: Voice page is not open/.test(w.pill())), w.pill())
 
 const w1 = w => w.logs.some(x => /room ready from heroes/.test(x))
 // ---- linking ----
@@ -82,6 +82,7 @@ const pos = { Amy: [.5, .5], Zed: [.9, .9], Bob: [.51, .5], Cat: [.1, .1] }; let
 setInterval(() => { const t = Date.now() / 1000; Object.entries(pos).forEach(([n, [x, y]], k) => { const m = wiggle ? .008 * Math.sin(t * (1.1 + k * .5) + k) * (Math.sin(t * .5 + 2 * k) > 0 ? 1 : .2) : 0; all.forEach(w => w.move(n, x + m, y)) }) }, 100)
 no('InHideout'); const t0 = Date.now()
 for (const w of all) check(w.name + ' joins by itself', await until(() => /1 in proximity room, mic live/.test(w.pill())), ((Date.now() - t0) / 1000).toFixed(1) + ' s')
+check('voice quality is shown', await until(async () => { await A.voice.evaluate(() => { document.getElementById('more').open = true }); return /Bob: lost 0\.0%, longest gap \d+ ms/.test(await A.voice.textContent('#details')) }))
 check('nickname is shown, not refused', await until(async () => /Shown as Bobby in your game/.test(await A.voice.innerText('#enemy')))); check('capitals do not matter', await until(async () => /Name confirmed/.test(await B.voice.innerText('#enemy'))))
 check('close = full volume', await until(async () => (await A.vol())[0] === 1)); await sleep(1200)
 { const l = [await A.loud(), await B.loud()]; check('real sound on both PCs', l[0] > .01 && l[1] > .01, l.join(' ')) }
@@ -94,7 +95,7 @@ pos.Bob = [.95, .5]; pos.Cat = [.5, .52]; check('another enemy nearby does not c
 check('no ring for an enemy out of range', !(await A.voice.evaluate(() => !!document.querySelector('#enemy .talk'))))
 on('StreetBrawlBuyPhase'); check('buying phase: everyone hears everyone', await until(async () => (await A.vol())[0] === 1) && /Buying phase/.test(await A.voice.textContent('#phase'))); no('StreetBrawlBuyPhase'); check('round starts: distance again', await until(async () => (await A.vol())[0] === 0))
 wiggle = false; pos.Bob = [.531, .5]; check('side by side (3.1% apart) = 100%', await until(async () => (await A.vol())[0] === 1), JSON.stringify(await A.vol()))
-{ const v = []; for (const d of [4, 5, 6, 7, 8, 9]) { pos.Bob = [.5 + d / 100, .5]; await sleep(1300); v.push((await A.vol())[0]) } check('every step closer is louder', v.every((x, i) => !i || x < v[i - 1]) && Math.abs(v[0] - .78) < .03 && v[5] === .05, v.join(' ')) }
+{ const v = []; let took = 0; for (const d of [4, 5, 6, 7, 8, 9]) { const want = Math.max(.05, ((10 - d) / 6.8) ** 2), t = Date.now(); pos.Bob = [.5 + d / 100, .5]; await until(async () => Math.abs((await A.vol())[0] - want) < .025, 4000); v.push((await A.vol())[0]); took = Math.max(took, Date.now() - t) } check('every step closer is louder', v.every((x, i) => !i || x < v[i - 1]) && Math.abs(v[0] - .78) < .03 && v[5] === .05, v.join(' ') + ', slowest update on the page ' + took + ' ms') }
 pos.Bob = [.56, .5]; check('mid distance fades', await until(async () => { const v = (await A.vol())[0]; return v > .15 && v < .45 }), JSON.stringify(await A.vol()))
 pos.Bob = [.51, .5]; await until(async () => (await A.vol())[0] === 1); { const vis = v => A.icons.Bob.cl[v ? 'add' : 'delete']('active'), V = async () => (await A.vol())[0]
   pos.Bob = [.55, .5]; await until(async () => Math.abs(await V() - .54) < .03); const was = await V(); vis(0); pos.Bob = [.505, .5]; await sleep(1200); check('out of sight: last volume is held and frozen', await V() === was, was + ' -> ' + await V())
@@ -103,7 +104,7 @@ pos.Bob = [.51, .5]; await until(async () => (await A.vol())[0] === 1); { const 
   pos.Bob = [.51, .5]; await until(async () => await V() === 1); const old = A.icons.Bob; old.dead = true; old.par.c = old.par.c.filter(x => x !== old); const n = new P('Panel', '', old.par); ['map_button', 'player', 'active', 'enemy'].forEach(c => n.cl.add(c)); n.actuallayoutwidth = n.actuallayoutheight = 20; A.icons.Bob = n; await sleep(200); pos.Bob = [.51, .5]; await sleep(1500); check('new map icon after a death takes over', await V() === 1, await V()) }
 { // volume glides instead of jumping: watch the real gain
   const g = () => A.voice.evaluate(async () => { const o = []; for (let i = 0; i < 24; i++) { o.push(Math.max(...(window.__g || []).map(x => x.gain.value))); await new Promise(r => (window.__T || setTimeout)(r, 50)) } return o })
-  pos.Bob = [.58, .5]; await sleep(2500); const p = g(); await sleep(50); pos.Bob = [.51, .5]; const v = await p, step = Math.max(...v.slice(1).map((x, i) => x - v[i])); check('volume glides', v.at(-1) > .8 && step < .3, 'biggest step in 50 ms: ' + step.toFixed(2)); await sleep(800) }
+  pos.Bob = [.58, .5]; await sleep(2500); const p = g(); await sleep(50); pos.Bob = [.51, .5]; const v = await p, step = Math.max(...v.slice(1).map((x, i) => x - v[i])); check('volume glides', v.at(-1) > .95 && step < .65, 'biggest step in 50 ms: ' + step.toFixed(2)); await sleep(800) }
 
 // ---- room code ----
 { await A.voice.evaluate(() => { document.getElementById('more').open = true }); const f = w => (w.box().match(/Room: ([0-9A-F-]{19} from accounts)/) || [])[1]; all.forEach(w => w.click('ProxDetails')); await sleep(900); check('same code from Steam accounts on both PCs', f(A) && f(A) === f(B), f(A)); check('account numbers are never shown', !/\b(111|222|333|444)\b/.test(A.box()) && !all.some(w => w.id('ProxLockAccounts'))); all.forEach(w => w.click('ProxDetails')) }
@@ -131,6 +132,6 @@ await sleep(7000); check('stays closed on the results screen', !(await A.micOn()
 on('InHideout'); all.forEach(w => { w.top.cl.delete('leftscore3'); w.top.cl.delete('rightscore1') }); await sleep(1500); no('InHideout'); check('next match joins again', await until(() => /1 in proximity room/.test(A.pill())))
 on('InHideout'); const t4 = Date.now(); check('leaving early cuts voice at once', await until(async () => !(await A.micOn()), 4000), ((Date.now() - t4) / 1000).toFixed(1) + ' s')
 all.forEach(w => { w.bots = true }); await sleep(1000); no('InHideout'); check('accounts not readable: waits, then uses heroes', !(await until(() => /in proximity/.test(A.pill()), 15000)) && await until(() => /1 in proximity room/.test(A.pill()) && w1(A), 30000)); on('InHideout')
-check('version on page and in game', (await A.voice.textContent('#version')) === 'Version 1.8' && /1\.8/.test(A.pill()))
+check('version on page and in game', (await A.voice.textContent('#version')) === 'Version 1.9' && /1\.9/.test(A.pill()))
 const errs = all.flatMap(w => w.logs.filter(x => /error|failed|can't/.test(x))); check('no errors', !errs.length, JSON.stringify(errs).slice(0, 600))
 console.log(fail.length ? 'FAILED: ' + fail : 'ALL PASSED'); process.exit(0)

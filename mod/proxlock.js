@@ -1,7 +1,7 @@
-// ProxLock 1.8. Reads only what Deadlock's own interface shows this player.
+// ProxLock 1.9. Reads only what Deadlock's own interface shows this player.
 (function () {
   "use strict";
-  var TAG = "[ProxLock] ", VERSION = "1.8";
+  var TAG = "[ProxLock] ", VERSION = "1.9";
   var SITE = "PROXLOCK_SITE_~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~".replace(/\s+$/, "");
   var ready = SITE.indexOf("PROXLOCK_SITE_") !== 0;
   var ctx = $.GetContextPanel(), hud = ctx, cache = {}, ui = {}, bridge = null;

@@ -11,12 +11,12 @@ const TAG = /^[0-9a-f]{16}$/, GONE = 14000, MAX_WAITING = 12
 // me() -> { name, hero }. seatOf(claim) -> the seat a player may take, or '' to refuse them.
 export async function openRoom (code, mic, me, seatOf, onChange) {
   const self = await identity(), tag = self.tag, key = await roomKey(code)
-  const base = 'proxlock3/' + hex(await hash('proxlock3-room|' + code)).slice(0, 32) + '/'
+  const base = 'proxlock4/' + hex(await hash('proxlock4-room|' + code)).slice(0, 32) + '/'
   const known = new Map()              // everyone who said hello, seated or not
   const peers = new Map()              // seat holders only
   const history = new Map()            // tag -> message numbers already used, kept so old messages can't be replayed
   const rtt = BROKERS.map(() => null), sent = new Map()
-  let closed = false, count = 0, seq = 0, stopVoice = null, speeds = []
+  let closed = false, drops = 0, count = 0, seq = 0, stopVoice = null, speeds = []
   let voice = null, voiceId = 0
 
   const up = () => clients.map((c, i) => c.connected ? i : -1).filter(i => i >= 0)
@@ -30,6 +30,7 @@ export async function openRoom (code, mic, me, seatOf, onChange) {
 
   const clients = BROKERS.map((url, i) => {
     const c = connect(url)
+    c.on('close', () => { if (!closed) drops++ })
     c.on('connect', () => { c.subscribe([base + 'c', base + 'v']); if (!closed) hello() })
     c.on('message', async (topic, data) => {
       if (closed || data.length > 20000) return
@@ -128,24 +129,26 @@ export async function openRoom (code, mic, me, seatOf, onChange) {
   }
 
   // ---- voice ----
-  // The quickest server that everyone is on. If there isn't one, use all of them.
-  let route = -1
+  // The two quickest servers that everyone is on, so voice goes on if one of them stops for a moment.
+  // The order only changes when the difference is clear.
+  let order = []
   function routes () {
-    const list = [...peers.values()], mine = up().sort((a, b) => (rtt[a] ?? 9e9) - (rtt[b] ?? 9e9))
-    const shared = mine.filter(i => list.every(p => p.up.includes(i)))
-    if (!shared.length) return mine
-    // Stay on one server unless it gets clearly slower. Switching in the middle of a sentence mixes up the packets.
-    if (!shared.includes(route) || (rtt[route] ?? 9e9) > (rtt[shared[0]] ?? 0) * 1.5 + 80) route = shared[0]
-    return [route]
+    const list = [...peers.values()], mine = up(), shared = mine.filter(i => list.every(p => p.up.includes(i))), use = shared.length ? shared : mine
+    const speed = i => (rtt[i] ?? 9e5) - (order.includes(i) ? 60 : 0)
+    return (order = use.sort((a, b) => speed(a) - speed(b)).slice(0, 2))
   }
-  // Packet: sender tag 8, key number 1, packet number 4, sealed sound, signature 64.
+  // Packet: sender tag 8, key number 1, packet number 4, sealed sound, signature 64. Few and larger packets, because
+  // the free servers limit how many may be sent. Each one repeats the packet before it, so a lost one can be replaced.
   // One packet after the other, so they can't overtake each other.
-  let sending = Promise.resolve()
+  let sending = Promise.resolve(), before = []
+  const pause = () => { sending = sending.then(() => { before = [] }) }
   const speak = frames => { sending = sending.then(() => sendVoice(frames)).catch(() => {}) }
-  async function sendVoice (frames) {
+  async function sendVoice (now) {
+    const old = before.length, frames = [...before, ...now]
     if (!voice || closed) return
-    const v = voice, inner = new Uint8Array(frames.reduce((n, f) => n + 2 + f.length, 0)), iv = new DataView(inner.buffer)
-    let o = 0
+    before = now
+    const v = voice, inner = new Uint8Array(1 + frames.reduce((n, f) => n + 2 + f.length, 0)), iv = new DataView(inner.buffer)
+    let o = 1; inner[0] = old
     for (const f of frames) { iv.setUint16(o, f.length); inner.set(f, o + 2); o += 2 + f.length }
     const headBytes = new Uint8Array(13), hv = new DataView(headBytes.buffer)
     for (let i = 0; i < 8; i++) headBytes[i] = parseInt(tag.slice(i * 2, i * 2 + 2), 16)
@@ -164,12 +167,12 @@ export async function openRoom (code, mic, me, seatOf, onChange) {
     const k = p.voice.get(d[8]), n = new DataView(d.buffer, d.byteOffset).getUint32(9), body = d.slice(0, -64)
     if (!k || n <= p.rx.seq || !await p.verify(d.slice(-64), body)) return
     const raw = await unseal(k, body.slice(13)), v = new DataView(raw.buffer), frames = []
-    for (let o = 0; o + 2 <= raw.length;) { const l = v.getUint16(o); if (!l || o + 2 + l > raw.length) return; frames.push(raw.slice(o + 2, o + 2 + l)); o += 2 + l }
-    if (p.rx) p.rx.push(n, frames.slice(0, 6))
+    for (let o = 1; o + 2 <= raw.length;) { const l = v.getUint16(o); if (!l || o + 2 + l > raw.length) return; frames.push(raw.slice(o + 2, o + 2 + l)); o += 2 + l }
+    if (p.rx && raw[0] <= frames.length) p.rx.push(n, frames.slice(0, 12), raw[0])
   }
 
   await newVoiceKey()
-  if (supported()) stopVoice = await sender(mic, () => peers.size > 0 && mic.getAudioTracks().some(t => t.enabled), speak).catch(e => { console.warn('ProxLock voice', e); return null })
+  if (supported()) stopVoice = await sender(mic, () => peers.size > 0 && mic.getAudioTracks().some(t => t.enabled), speak, pause).catch(e => { console.warn('ProxLock voice', e); return null })
 
   let beat = 0
   const stopTimer = every(1000, () => {
@@ -190,8 +193,8 @@ export async function openRoom (code, mic, me, seatOf, onChange) {
     hello, seats,
     info () {
       const list = [...peers.values()]
-      return (list.length ? list.map(p => p.name + ': ' + (p.rx ? 'connected' : 'no voice')).join(', ') : 'alone') +
-        '. Relays ' + (up().map(i => (rtt[i] ?? '?') + ' ms').join(', ') || 'offline')
+      return (list.length ? list.map(p => p.name + ': ' + (p.rx ? p.rx.quality() : 'no voice')).join(', ') : 'alone') +
+        '. Relays ' + (up().map(i => (rtt[i] ?? '?') + ' ms').join(', ') || 'offline') + ', relay dropouts ' + drops
     },
     async close () {
       if (closed) return

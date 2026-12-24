@@ -25,7 +25,7 @@ export async function openIdentity (tag, signPub) {
   const key = await S.importKey('raw', raw, SIGN, false, ['verify'])
   return (sig, data) => S.verify(SIG, key, sig, data)
 }
-export const roomKey = async code => S.importKey('raw', await hash('proxlock3-key|' + code), 'AES-GCM', false, ['encrypt', 'decrypt'])
+export const roomKey = async code => S.importKey('raw', await hash('proxlock4-key|' + code), 'AES-GCM', false, ['encrypt', 'decrypt'])
 export async function seal (key, data) {
   const iv = crypto.getRandomValues(new Uint8Array(12))
   return join(iv, new Uint8Array(await S.encrypt({ name: 'AES-GCM', iv }, key, data)))
