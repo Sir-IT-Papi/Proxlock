@@ -4,7 +4,7 @@ import http from 'http'; import fs from 'fs'; import path from 'path'; import vm
 import { Aedes } from 'aedes'; import { WebSocketServer, createWebSocketStream } from 'ws'; import { chromium } from 'playwright-core'
 const broker = await Aedes.createBroker()
 new WebSocketServer({ port: 9001, handleProtocols: p => p.has('mqtt') ? 'mqtt' : false }).on('connection', (w, r) => broker.handle(createWebSocketStream(w), r))
-const types = { '.html': 'text/html', '.js': 'text/javascript' }
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.gif': 'image/gif' }
 http.createServer((q, r) => { const f = path.join('docs', decodeURIComponent(q.url.split('?')[0]).replace(/^\/pc\//, '')); fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); return r.end() } if (f.endsWith('.html')) d = String(d).replace('connect-src ', 'connect-src ws://localhost:9001 '); r.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); r.end(d) }) }).listen(8080)
 const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=document-user-activation-required'] })
 const Q = '?broker=ws://localhost:9001'
@@ -44,10 +44,10 @@ async function player (name, team) {
   hud.cl.add('InHideout')
   const bridge = await ctx.newPage()
   const dl = await ctx.newPage(); await dl.goto('http://localhost:8080/pc/index.html' + Q); const [d] = await Promise.all([dl.waitForEvent('download'), dl.click('#download')]); const vpk = fs.readFileSync(await d.path()); await dl.close()
-  const a = vpk.indexOf('// ProxLock 1.9'), src = vpk.subarray(a, vpk.indexOf('})();\n', a) + 6).toString()
+  const a = vpk.indexOf('// ProxLock 2.0'), src = vpk.subarray(a, vpk.indexOf('})();\n', a) + 6).toString()
   class GameDate extends Date { static now () { return Date.now() + skew } }
   const $ = { GetContextPanel: () => root, Msg: m => w.logs.push(m), Schedule: (t, f) => setTimeout(f, t * 1000),
-    CreatePanel: (t, p, i) => { const n = new P(t, i, p); n.GetPositionWithinWindow = () => n.at || { x: 0, y: 0 }; n.SetDraggable = () => {}; if (t === 'CitadelHudRankedPlayerSummary') { w.made = (w.made || 0) + 1; new P('S', 'HeroScenePanelBacker', n); for (const [k, ids] of [['Team1Players', [111, 222]], ['Team2Players', [333, 444]]]) { const b = new P('Panel', k, n); for (const a of w.bots ? [0, 0] : name === 'Bob' ? ids.slice().reverse() : ids) new P('CitadelUserName', 'UserName', new P('Panel', '', b)).accountid = a } } if (t === 'CitadelHeroImage') n.SetHeroID = h => { n.hero = h }; n.SetFocus = n.SelectAll = () => {}; if (t === 'CitadelHTMLPanel') n.SetURL = u => { bridge.evaluate(x => { location.hash = x }, u.split('#')[1] || '').catch(() => {}); if (!u.includes('#')) bridge.goto(u + Q.replace('?', '&')) }; return n },
+    CreatePanel: (t, p, i) => { const n = new P(t, i, p); if (t === 'CitadelHTMLPanel') n.url = ''; n.GetPositionWithinWindow = () => n.at || { x: 0, y: 0 }; n.SetDraggable = () => {}; if (t === 'CitadelHudRankedPlayerSummary') { w.made = (w.made || 0) + 1; new P('S', 'HeroScenePanelBacker', n); for (const [k, ids] of [['Team1Players', [111, 222]], ['Team2Players', [333, 444]]]) { const b = new P('Panel', k, n); for (const a of w.bots ? [0, 0] : name === 'Bob' ? ids.slice().reverse() : ids) new P('CitadelUserName', 'UserName', new P('Panel', '', b)).accountid = a } } if (t === 'CitadelHeroImage') n.SetHeroID = h => { n.hero = h }; n.SetFocus = n.SelectAll = () => {}; if (t === 'CitadelHTMLPanel') n.SetURL = u => { n.url = u; if (/fun\.html/.test(u)) return; bridge.evaluate(x => { location.hash = x }, u.split('#')[1] || '').catch(() => {}); if (!u.includes('#')) bridge.goto(u + Q.replace('?', '&')) }; return n },
     RegisterEventHandler: (e, p, f) => { if (e === 'HTMLTitle') setInterval(async () => { try { f(p, await bridge.title()) } catch (x) {} }, 150); else w.events[e] = f },
     DispatchEvent: (e, u) => { if (e === 'CopyStringToClipboard') throw new Error('Invalid number of arguments'); if (e === 'TextEntryCopyToClipboard') { w.copied = u.text; return true } w.opens++; w.opened = u; (async () => { const p = await ctx.newPage(); w.voice = p; p.on('pageerror', x => w.logs.push('voice error ' + x)); p.on('console', m => { if (/Content Security|Refused/.test(m.text())) w.logs.push('error csp ' + m.text()) }); const [b, h] = u.split('#'); await p.goto(b + Q + '#' + h) })() } }
   w.esc.GetPositionWithinWindow = hud.GetPositionWithinWindow = () => ({ x: 0, y: 0 })
@@ -66,7 +66,7 @@ async function player (name, team) {
   return w
 }
 const A = await player('Amy', 0), B = await player('Bob', 1), all = [A, B], on = c => all.forEach(w => w.hud.cl.add(c)), no = c => all.forEach(w => w.hud.cl.delete(c))
-for (const w of all) check(w.name + ' mod starts', await until(() => /1\.9: Voice page is not open/.test(w.pill())), w.pill())
+for (const w of all) check(w.name + ' mod starts', await until(() => /2\.0: Voice page is not open/.test(w.pill())), w.pill())
 
 const w1 = w => w.logs.some(x => /room ready from heroes/.test(x))
 // ---- linking ----
@@ -108,7 +108,7 @@ pos.Bob = [.51, .5]; await until(async () => (await A.vol())[0] === 1); { const 
 
 // ---- room code ----
 { await A.voice.evaluate(() => { document.getElementById('more').open = true }); const f = w => (w.box().match(/Room: ([0-9A-F-]{19} from accounts)/) || [])[1]; all.forEach(w => w.click('ProxDetails')); await sleep(900); check('same code from Steam accounts on both PCs', f(A) && f(A) === f(B), f(A)); check('account numbers are never shown', !/\b(111|222|333|444)\b/.test(A.box()) && !all.some(w => w.id('ProxLockAccounts'))); all.forEach(w => w.click('ProxDetails')) }
-A.click('ProxDev'); check('dev tools can be hidden', !A.id('ProxDevBox').visible); A.click('ProxDev')
+check('dev tools are hidden at first', !A.id('ProxDevBox').visible); A.click('ProxDev'); check('dev tools open', A.id('ProxDevBox').visible); A.click('ProxDev')
 
 // ---- shared mute, leave, window, copy ----
 B.menu(1); await sleep(400); B.click('ProxMute'); check('mute in game shows on the page', await until(async () => (await B.voice.textContent('#mute')) === 'Unmute me')); await sleep(1500); { const l = await A.loud(); check('muted = silence', l < .001, l) }
@@ -117,10 +117,50 @@ B.click('ProxLeave'); check('leave in game: mic off, gone for others', await unt
 await B.voice.click('#leave'); check('rejoin on the page', await until(async () => (await A.vol()).length === 1) && await until(() => /1 in proximity/.test(B.box())))
 { const box = B.id('ProxLock'), info = {}; box.at = { x: 1400, y: 300 }; check('drag starts', B.events.DragStart(null, info)); const px = info.displayPanel; await sleep(60); px.at = { x: 1500, y: 310 }; await sleep(80); px.at = { x: 900, y: 510 }; await sleep(80); B.events.DragEnd(); check('window follows the mouse', box.style.position === '800px 500px 0px', box.style.position) }
 B.click('ProxSettings'); check('settings open', B.id('ProxSettingsBox').visible); B.click('ProxTheme'); B.click('ProxTheme'); await sleep(500); check('theme changes in game', /Theme: Brass/.test(B.box()) && B.id('ProxLock').style.backgroundColor === '#1d150eee'); check('theme changes on the page', await until(() => B.voice.evaluate(() => document.documentElement.dataset.theme === 'brass'))); await B.voice.screenshot({ path: '/tmp/brass.png' }); check('window keeps its place after a theme change', B.id('ProxLock').style.position === '800px 500px 0px')
-B.click('ProxCopy'); check('copy details in game', /Room: [0-9A-F-]{19}.*AMY\/84/.test(B.copied), B.copied.slice(0, 90)); await A.voice.click('#copy'); check('copy details on the page', /Match: .*Bobby\/13\/enemy/.test(await A.voice.evaluate(() => navigator.clipboard.readText()))); B.menu(0)
+B.click('ProxCopy'); check('copy details in game', /Room: [0-9A-F-]{19}.*AMY\/84/.test(B.copied), B.copied.slice(0, 90)); await A.voice.evaluate(() => { document.getElementById('more').open = true }); await A.voice.click('#copy'); check('copy details on the page', /Match: .*Bobby\/13\/enemy/.test(await A.voice.evaluate(() => navigator.clipboard.readText()))); B.menu(0)
 A.hud.cl.add('gScoreboardOpen'); await sleep(500); check('Tab shows who has it', A.id('ProxLock').visible && !A.id('ProxMenu').visible && /Bob \| H-Bob, shown as Bobby \| 100%/.test(A.box()), A.box())
 const heroes = () => A.id('ProxPeople').all().filter(x => x.paneltype === 'CitadelHeroImage' && x.par.par.visible).map(x => x.hero).join(); check('Tab panel shows portraits', heroes() === '84,13', heroes())
 check('portrait glows in game while talking', await until(() => A.id('ProxPerson1').c[0].style.boxShadow !== 'none' && /#8ff0c0/.test(A.id('ProxPerson1').c[0].style.border), 8000)); A.hud.cl.delete('gScoreboardOpen')
+
+// ---- new in 2.0: label, Escape button, notes, themes, range ----
+const box = (w, i) => w.id(i).visible
+check('label fades while all is well', await until(() => A.id('ProxLockPill').style.opacity === '0', 8000)); check('label returns for a problem', await (async () => { await A.voice.evaluate(() => { document.getElementById('leave').click() }); const back = await until(() => A.id('ProxLockPill').style.opacity === '1', 5000); await A.voice.evaluate(() => { document.getElementById('leave').click() }); return back && await until(() => /1 in proximity/.test(A.pill()), 20000) })())
+A.menu(1); await sleep(500); check('Escape shows only the button', !box(A, 'ProxLock') && A.id('ProxLockButton') && A.id('ProxLockButton').par === A.esc); A.click('ProxLockButton'); check('button opens the window', box(A, 'ProxLock') && box(A, 'ProxMenu')); A.click('ProxLockButton'); check('button closes it', !box(A, 'ProxLock')); A.click('ProxLockButton')
+{ const n = () => A.box(); A.id('ProxGhost').onmouseover(); check('hover note', /Only works while you are dead/.test(n())); A.id('ProxGhost').onmouseout(); check('hover note goes away', !/Only works while/.test(n())) }
+for (const i of ['ProxTeam', 'ProxAuto', 'ProxGhost', 'ProxTheme', 'ProxReset', 'ProxDev', 'ProxLess', 'ProxMore', 'ProxDetails', 'ProxCopy', 'ProxFunButton']) if (!A.id(i).onmouseover) check('note for ' + i, false)
+for (let i = 0; i < 20; i++) A.click('ProxMore'); check('range stops at 15%', /15% of map/.test(A.box())); for (let i = 0; i < 20; i++) A.click('ProxLess'); check('range stops at 3%', /\| 3% of map/.test(A.box())); for (let i = 0; i < 7; i++) A.click('ProxMore'); check('10% is the default', /10% of map \(default\)/.test(A.box()))
+{ const seen = new Set(), names = []; let same = true; const lum = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(x => x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2] }, ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05) }; let low = 99
+  for (let i = 0; i < 12; i++) { A.click('ProxThemeNext'); await sleep(500); const st = A.id('ProxLock').style, name = A.box().match(/Theme: ([^|]+) \|/)[1]; names.push(name); const css = await until(async () => { const v = await A.voice.evaluate(() => { const c = getComputedStyle(document.documentElement); return ['theme', '--go', '--card', '--soft', '--bg', '--enemy', '--on'].map(k => k === 'theme' ? document.documentElement.dataset.theme : c.getPropertyValue(k).trim()) }); if (seen.has(v[0])) return false; seen.add(v[0]); const f = h => h.length === 4 ? '#' + [...h.slice(1)].map(x => x + x).join('') : h; low = Math.min(low, ratio(f(v[1]), f(v[2])), ratio(f(v[3]), f(v[2])), ratio(f(v[5]), f(v[2])), ratio(f(v[1]), f(v[6]))); return true }, 5000); same = same && css; if (/Vyper|Abrams/.test(name)) { const b = A.id('ProxBackdrop'); check('picture behind ' + name, name === 'Vyper' ? /reticlecenter_viper_psd/.test(b.style.backgroundImage) : b.c[0].hero === 6); await A.voice.screenshot({ path: '/tmp/' + name + '.png' }) } }
+  check('12 themes, game and page agree', same && seen.size === 12 && new Set(names).size === 12, names.join()); check('themes are readable', low >= 4.5, 'lowest contrast ' + low.toFixed(1)); check('no picture in the normal themes', !A.id('ProxBackdrop')) }
+
+// ---- new in 2.0: Fun-EEE ----
+check('fun mode is off by default', /Fun-EEE mode: off/.test(A.box()) && !A.id('ProxParty')); A.click('ProxFunButton'); A.menu(0); await sleep(700)
+check('ready but unseen for people already here', A.id('ProxParty') && A.id('ProxParty').style.opacity === '0')
+pos.Zed = [.9, .9]; const Z = await player('Zed', 0); Z.hud.cl.delete('InHideout'); await until(() => /Voice page is not open/.test(Z.pill())); Z.menu(1); await sleep(400); check('window opens by itself when it needs you', box(Z, 'ProxLock')); Z.click('ProxOpen'); await until(() => Z.voice && Z.voice.isVisible('#linkYes')); await Z.voice.click('#linkYes'); Z.menu(0); all.push(Z)
+check('party when someone joins', await until(() => A.id('ProxParty').visible && A.id('ProxParty').style.opacity === '1', 40000)); { const p = A.id('ProxParty'), at = Date.now(), spots = new Set(), colors = new Set(); let inside = true; while (p.visible && Date.now() - at < 9000) { spots.add(p.style.position); colors.add(p.style.border); const [x, y] = p.style.position.match(/-?\d+/g).map(Number); inside = inside && x >= 0 && y >= 0 && x <= 1460 && y <= 700; await sleep(40) } const s = (Date.now() - at) / 1000
+  check('it bounces, changes color and stops', spots.size > 50 && colors.size > 50 && inside && s > 3.5 && s < 6, s.toFixed(1) + ' s'); check('right words', /OMFGGGGGG!!! Another PROXLOCKKKKK USERRRR/.test(p.all().map(x => x.text).join())); check('gif page is used', p.all().some(x => /fun\.html/.test(x.url || ''))); check('clicks go through', p.hittest === false && p.hittestchildren === false) }
+check('no party for the others', !B.id('ProxParty') && !Z.id('ProxParty'))
+
+// ---- new in 2.0: ghost chat ----
+const die = (n, on) => all.forEach(w => { const i = ['Amy', 'Zed', 'Bob', 'Cat'].indexOf(n), t = w.top.FindChildTraverse(i < 2 ? 'TeamFriendly' : 'TeamEnemy').c[0].c[i % 2]; t.cl[on ? 'add' : 'delete']('Dead') })
+const hears = (w, n) => w.voice.evaluate(n => { const c = [...document.querySelectorAll('#board .card')].find(c => c.querySelector('strong').textContent === n); if (!c) return null; const x = c.querySelector('.state').textContent; return /Volume/.test(x) ? parseInt(x.slice(7)) / 100 : 0 }, n)
+const is = (w, n, v, ms = 4500) => until(async () => await hears(w, n) === v, ms)
+wiggle = true; await sleep(9000); wiggle = false; pos.Amy = [.5, .5]; pos.Bob = [.51, .5]; pos.Zed = [.9, .9]
+check('alive: near enemy 100%, far teammate silent', await is(A, 'Bob', 1, 20000) && await is(A, 'Zed', 0) && await is(B, 'Amy', 1, 20000))
+die('Bob', 1); await sleep(1300); check('last words: still heard after 1 second', await hears(A, 'Bob') === 1); check('then the living stop hearing the dead', await is(A, 'Bob', 0, 2500)); await sleep(700); { const l = await A.loud(); check('real silence', l < .001, l) } check('tag on the page', await A.voice.evaluate(() => !!document.querySelector('#enemy .dead .ghost')))
+check('the dead stop hearing living enemies', await is(B, 'Amy', 0)); check('page says ghost chat', /Ghost chat: you hear other dead players and your team/.test(await B.voice.textContent('#phase')))
+die('Amy', 1); check('two ghosts hear each other, both teams', await is(A, 'Bob', 1) && await is(B, 'Amy', 1)); { const l = await A.loud(); check('real ghost sound', l > .01, l) }
+check('living teammate at 50% anywhere on the map', await is(A, 'Zed', .5)); await A.voice.screenshot({ path: '/tmp/ghost.png' }); check('living teammate does not hear the ghost', await is(Z, 'Amy', 0))
+A.click('ProxGhost'); check('whole team 100%', await is(A, 'Zed', 1)); A.click('ProxGhost'); check('whole team off', await is(A, 'Zed', 0) && await hears(A, 'Bob') === 1); A.click('ProxGhost'); check('back to 50%', await is(A, 'Zed', .5))
+die('Zed', 1); check('dead teammate joins ghost chat at 100%', await is(A, 'Zed', 1) && await is(Z, 'Bob', 1)); die('Zed', 0); check('teammate respawns: 50%', await is(A, 'Zed', .5))
+A.click('ProxTeam'); check('teammates off stays off', await is(A, 'Zed', 0)); A.click('ProxTeam')
+on('StreetBrawlBuyPhase'); check('buying phase wins over death', await is(A, 'Zed', 1) && await is(Z, 'Amy', 1)); no('StreetBrawlBuyPhase')
+die('Amy', 0); die('Bob', 0); check('respawned: distance again', await is(A, 'Bob', 1) && await is(A, 'Zed', 0) && await is(B, 'Amy', 1)); check('no ghosts left', await until(() => A.voice.evaluate(() => !document.querySelector('.dead')), 3000))
+Z.click('ProxLeave'); await until(async () => (await A.vol()).length === 1); all.pop(); await Z.ctx.close()
+
+// ---- new in 2.0: live counter ----
+{ const say = n => { for (let i = 0; i < n; i++) broker.publish({ topic: 'proxlock-online/1', payload: Buffer.from('0000000000000' + String(100 + i), 'hex').subarray(0, 8), qos: 0, retain: false, cmd: 'publish' }, () => {}) }
+  const V = await (await browser.newContext()).newPage(); await V.goto('http://localhost:8080/pc/index.html' + Q); await sleep(2500); say(8); await sleep(1500); check('counter hidden below 10', !(await V.isVisible('#online'))); say(25); check('counter shows', await until(() => V.isVisible('#online'), 4000), await V.textContent('#online')); check('goal is on the page', /encourage Valve to add it officially/.test(await V.innerText('main'))); await V.screenshot({ path: '/tmp/visitor.png' }); check('no counter during a match', !(await A.voice.isVisible('#online'))); await V.context().close() }
 
 // ---- end of the match ----
 all.forEach(w => { w.top.cl.add('leftscore2'); w.top.cl.add('rightscore1') }); check('score on the page', await until(async () => (await A.voice.textContent('#score')) === 'Round 4, 2 - 1'), await A.voice.textContent('#score')); check('2 wins: voice stays on', !/Match over/.test(A.pill()))
@@ -132,6 +172,6 @@ await sleep(7000); check('stays closed on the results screen', !(await A.micOn()
 on('InHideout'); all.forEach(w => { w.top.cl.delete('leftscore3'); w.top.cl.delete('rightscore1') }); await sleep(1500); no('InHideout'); check('next match joins again', await until(() => /1 in proximity room/.test(A.pill())))
 on('InHideout'); const t4 = Date.now(); check('leaving early cuts voice at once', await until(async () => !(await A.micOn()), 4000), ((Date.now() - t4) / 1000).toFixed(1) + ' s')
 all.forEach(w => { w.bots = true }); await sleep(1000); no('InHideout'); check('accounts not readable: waits, then uses heroes', !(await until(() => /in proximity/.test(A.pill()), 15000)) && await until(() => /1 in proximity room/.test(A.pill()) && w1(A), 30000)); on('InHideout')
-check('version on page and in game', (await A.voice.textContent('#version')) === 'Version 1.9' && /1\.9/.test(A.pill()))
+check('version on page and in game', (await A.voice.textContent('#version')) === 'Version 2.0' && /2\.0/.test(A.pill()))
 const errs = all.flatMap(w => w.logs.filter(x => /error|failed|can't/.test(x))); check('no errors', !errs.length, JSON.stringify(errs).slice(0, 600))
 console.log(fail.length ? 'FAILED: ' + fail : 'ALL PASSED'); process.exit(0)

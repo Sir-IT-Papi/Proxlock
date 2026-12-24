@@ -28,7 +28,7 @@ These are the default settings.
 
 - **Not on your minimap means no voice.** You can only hear an enemy that your minimap shows.
 - **Short hold.** If someone goes out of sight, you hear them for 2 more seconds at the last volume, so voices don't cut off in the middle of a word. Someone who walks out of range stays faint for 2 seconds.
-- **Teammates too.** They follow the same rule, or you can switch them off in the settings.
+- **Teammates too.** They follow the same rule while you are alive, or you can switch them off in the settings.
 
 **Sometimes everyone hears everyone**, at any distance:
 
@@ -36,22 +36,36 @@ These are the default settings.
 - in each buying phase
 - for 15 seconds after the match
 
+## Ghost chat
+
+Dead players get their own voice chat, with both teams in it.
+
+| | Dead players | Living teammates | Living enemies |
+|---|---|---|---|
+| **You are alive** | Silent | By distance | By distance |
+| **You are dead** | 100% | 50%, anywhere on the map | Silent |
+
+- **Last words:** after a death, players who were near each other still hear each other for 2 seconds.
+- **Your team's volume while you are dead** can be changed to 100% or off with "Hear whole friendly team" in the settings.
+- When you respawn, distance takes over again.
+
 ## What a match is like
 
 1. You load into a match. ProxLock finds the other players who have it and connects by itself.
 2. During the buying phase, everyone can talk.
 3. When the round starts, distance takes over. You hear enemies as they come close.
-4. Hold Tab to see who is connected.
-5. After the match you have 15 seconds to say good game. Then your microphone and the voice connection close.
+4. If you die, you join ghost chat until you respawn.
+5. Hold Tab to see who is connected.
+6. After the match you have 15 seconds to say good game. Then your microphone and the voice connection close.
 
-You can mute yourself or leave voice at any time, in the game or on the page.
+You can mute yourself or leave voice at any time, in the game or on the page. In the game, press Escape and click **ProxLock**. The settings there explain themselves when you point at them, and include color themes for eight characters.
 
 ## Install
 
 1. Open the [ProxLock page](https://sir-it-papi.github.io/Proxlock/) and click **Download mod**.
 2. Put `pak90_dir.vpk` in `Deadlock/game/citadel/addons`.
 3. If you have never used mods, open **First time using mods?** on the page. It prepares the one game file that needs a change, without uploading it.
-4. Start Deadlock. In the Hideout, press Escape and click **Open voice page**.
+4. Start Deadlock. In the Hideout, press Escape and click **Open voice page**. If you don't see it, click the **ProxLock** button first.
 5. Check that the code on the page matches the game, link them, and allow the microphone.
 
 You only link and allow the microphone once. After that, keep the voice page open while you play, and it joins and leaves by itself. The same file works on Windows, and on Linux with Proton.
@@ -79,6 +93,7 @@ flowchart LR
 - Voice is encrypted. Only the players shown on your voice page can decode it.
 - Players in your room see your name and hero. Your position on the map is never sent to them. The page shares how fast you are moving instead, to work out which minimap icon is yours.
 - ProxLock does not record voice.
+- The page can show about how many people are using ProxLock. For that, each page sends one random number a minute while Deadlock is running, and nothing about you or your match.
 
 ## Before you try it
 
@@ -89,7 +104,7 @@ flowchart LR
 
 ## Feedback
 
-Clips and bug reports are welcome. For a bug, open **Details for testing** on the voice page and note what happened. If you want proximity chat in Deadlock, tell Valve on the official Deadlock forum.
+Clips and bug reports are welcome. For a bug, open **Dev** on the voice page, click **Copy details**, and describe what happened. If you want proximity chat in Deadlock, tell Valve on the official Deadlock forum.
 
 ## Development
 
@@ -99,6 +114,6 @@ npm run build
 npm test
 ```
 
-`src/version.js` and `VERSION` in `mod/proxlock.js` must match. You need Node 22, Python 3 and Chrome. Themes are listed in both `mod/proxlock.js` and `docs/index.html`. The published page is the `docs` folder. Third-party licences are in `docs/LICENSES.txt`. Hero artwork belongs to Valve and is loaded from deadlock-api.com, not stored here.
+`src/version.js` and `VERSION` in `mod/proxlock.js` must match. You need Node 22, Python 3 and Chrome. Themes are listed in both `mod/proxlock.js` and `docs/index.html`. The published page is the `docs` folder. Third-party licences are in `docs/LICENSES.txt`. Hero artwork belongs to Valve and is loaded from deadlock-api.com or from your own game, not stored here. The character in `docs/fun.gif` belongs to Valve too.
 
 ProxLock is not made or approved by Valve.

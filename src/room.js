@@ -65,7 +65,7 @@ export async function openRoom (code, mic, me, seatOf, onChange) {
       const old = [...known.values()].filter(p => !p.seat)[0]
       if (old) known.delete(old.id)
     }
-    const p = { id: m.from, verify, pair: await self.pairKey(m.dp), name: '', hero: '', test: false, up: [], have: {}, seat: '', at: Date.now(), first: Date.now(), voice: new Map(), rx: null, keyAt: 0, vol: 0 }
+    const p = { id: m.from, verify, pair: await self.pairKey(m.dp), name: '', hero: '', up: [], have: {}, seat: '', at: Date.now(), first: Date.now(), voice: new Map(), rx: null, keyAt: 0, vol: 0 }
     known.set(p.id, p)
     return p
   }
@@ -75,7 +75,7 @@ export async function openRoom (code, mic, me, seatOf, onChange) {
     if (m.k === 'bye') { const h = history.get(p.id); if (h) h.left = true; return forget(p) }
     if (m.k === 'hi') {
       const isNew = !p.name
-      p.name = String(m.name || ''); p.hero = String(m.hero || ''); p.test = m.test === true; p.range = Number(m.range) || 0
+      p.name = String(m.name || ''); p.hero = String(m.hero || ''); p.range = Number(m.range) || 0
       p.up = Array.isArray(m.up) ? m.up : []; p.have = m.have && typeof m.have === 'object' ? m.have : {}
       seats(); if (isNew) hello()
       return

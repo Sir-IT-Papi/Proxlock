@@ -6,6 +6,7 @@ import { Track, assign } from './match.js'
 import { hero as heroInfo, loadHeroes } from './heroes.js'
 import { patchMod } from './patch.js'
 import { enableMods } from './gameinfo.js'
+import { counter } from './counter.js'
 import { VERSION } from './version.js'
 
 const $ = id => document.getElementById(id)
@@ -20,7 +21,8 @@ let game = null, gameAt = 0            // newest message from the mod
 let room = null, roomCode = '', mic = null, busy = false, ended = '', endAt = 0
 let micState = 'ask'                   // ask, ready, live, blocked
 let cmd = null                         // { n, mute?, leave? } until the mod confirms it
-let allowTest = false, meter = null, talking = false, talkAt = 0, off = false
+let meDeadAt = 0                        // when you died, or 0 while you are alive
+let meter = null, talking = false, talkAt = 0, off = false
 const openedAt = Date.now()
 const peers = () => room ? Array.from(room.peers.values()) : []
 const icons = new Map()                // minimap icon number -> { side, track, vol, at }
@@ -36,7 +38,6 @@ const left = () => cmd && 'leave' in cmd ? cmd.leave : !!(game && game.left)
 // ---- who may sit where: one seat per hero in the match ----
 const roster = () => (game && Array.isArray(game.roster) ? game.roster : []).slice(0, 24).map(x => ({ h: isHero(x && x.h) ? x.h : '', n: clean(x && x.n), s: x && x.s }))
 function seatOf (p) {
-  if (p.test) return allowTest ? 'test|' + p.id : ''
   const h = p.hero, list = roster().filter(x => x.h === h), mine = (game && game.hero) || ''
   if (!isHero(h) || !clean(p.name) || !list.length) return ''
   if (list.length === 1) return h === mine ? '' : h
@@ -47,7 +48,6 @@ function seatOf (p) {
 // Deadlock shows Steam nicknames, so a different name is normal between friends. It is shown, not refused.
 const fold = s => clean(s).toUpperCase()
 function shownAs (p) {
-  if (p.test) return ''
   const list = roster().filter(x => x.h === p.hero)
   return !list.length || list.some(x => fold(x.n) === fold(p.name)) ? '' : list[0].n
 }
@@ -56,7 +56,29 @@ function shownAs (p) {
 // their team that nobody else has claimed, so you only hear them when someone it could be is near you.
 function volumeOf (p) {
   if (!game || p.muted) return 0
-  if (game.open || p.test) return 1
+  if (game.open) return 1
+  if (!meDeadAt && !p.deadAt) return nearVolume(p)
+  // Ghost chat. The dead hear each other, and their living teammates more quietly. The living don't hear the dead.
+  const now = Date.now(), friend = p.side === 'friend'
+  if (friend && game.team === false) return 0
+  if (meDeadAt && p.deadAt) return 1
+  if (meDeadAt && friend) return ghostVolume()
+  return now - (meDeadAt || p.deadAt) < HOLD ? nearVolume(p) : 0 // last words
+}
+const ghostVolume = () => [0, 50, 100].includes(game.ghost) ? game.ghost / 100 : 0.5
+// The game marks dead players in its top bar. Nobody has to send it.
+function isDead (p) {
+  const all = (Array.isArray(game && game.roster) ? game.roster : []).slice(0, 24).filter(x => x && x.h === p.hero)
+  const list = all.filter(x => !(x.h === game.hero && fold(x.n) === fold(game.name)))
+  const x = list.length === 1 ? list[0] : list.find(y => fold(y.n) === fold(p.name))
+  return !!(x && x.d)
+}
+function readDeaths () {
+  const now = Date.now(), dead = !!(game && game.dead)
+  if (dead !== !!meDeadAt) meDeadAt = dead ? now : 0
+  for (const p of peers()) { const d = !!game && isDead(p); if (d !== !!p.deadAt) p.deadAt = d ? now : 0 }
+}
+function nearVolume (p) {
   if (p.icon) { const i = icons.get(p.icon); return i ? i.vol : 0 }
   const taken = new Set(peers().map(x => x.icon))
   let v = 0
@@ -98,6 +120,7 @@ function sides () {
   return count
 }
 function applyVolumes () {
+  readDeaths()
   for (const p of peers()) {
     p.vol = Math.min(1, volumeOf(p))
     if (p.rx) p.rx.volume(p.vol, p.muted)
@@ -186,7 +209,7 @@ function onGame (d) {
 }
 // The theme is chosen in the game. Remember it, so the page looks right before Deadlock connects.
 function setTheme (t) {
-  if (!['proxlock', 'midnight', 'brass', 'contrast'].includes(t) || document.documentElement.dataset.theme === t) return
+  if (!['proxlock', 'midnight', 'brass', 'contrast', 'abrams', 'infernus', 'seven', 'geist', 'vyper', 'mina', 'billy', 'paige'].includes(t) || document.documentElement.dataset.theme === t) return
   document.documentElement.dataset.theme = t; store.set('theme', t)
 }
 let toldAt = 0, toldTalk = ''
@@ -196,7 +219,7 @@ function tell () {
   link.send({
     ver: VERSION, mic: micState, snd: !soundBlocked, muted: muted(), room: roomCode, cmd, talking,
     info: (room ? room.info() : 'not in a room').slice(0, 500), refused: room ? room.refused() : 0,
-    peers: peers().slice(0, 12).map(p => ({ n: p.name, r: p.range, i: p.icon, v: Math.round(p.vol * 100), t: !!p.talking, h: p.hero, s: p.side, m: p.muted, q: shownAs(p) }))
+    peers: peers().slice(0, 12).map(p => ({ n: p.name, r: p.range, i: p.icon, v: Math.round(p.vol * 100), t: !!p.talking, h: p.hero, s: p.side, m: p.muted, q: shownAs(p), ...(p.deadAt ? { d: 1 } : meDeadAt ? { a: 1 } : {}) }))
   })
 }
 // Mute and leave are shared: the page shows the change at once and the mod confirms it.
@@ -216,11 +239,18 @@ async function askPair (k) {
   draw()
 }
 
+let stopCounter = null
+function showOnline (n) {
+  $('online').hidden = !(n >= 10) // a small number would only put people off
+  $('online').textContent = n >= 500 ? 'More than 500 people are using ProxLock right now' : 'About ' + n + ' people are using ProxLock right now'
+}
+
 // ---- shutting down after Deadlock closes ----
 async function shutDown () {
   if (off) return
   off = true
   await leave()
+  if (stopCounter) stopCounter()
   if (link) link.close()
   window.close()
   await sleep(400)
@@ -252,7 +282,8 @@ function node (tag, cls, parent) { const n = document.createElement(tag); if (cl
 function card (id) {
   let c = cards.get(id)
   if (c) return c
-  const el = node('li', 'card new'), pic = node('div', 'pic', el)
+  const el = node('li', 'card new'), pic = node('div', 'pic', el), ghost = node('span', 'ghost', pic)
+  ghost.textContent = 'Ghost'
   c = { el, initials: node('span', '', pic), img: node('img', '', pic), name: node('strong', '', el), alias: node('span', 'alias', el), hero: node('span', 'soft', el), state: node('span', 'state', el), btn: null }
   c.img.alt = ''; c.img.hidden = true; c.img.referrerPolicy = 'no-referrer'
   c.img.onload = () => { c.img.hidden = false }; c.img.onerror = () => { c.img.hidden = true }
@@ -261,7 +292,8 @@ function card (id) {
   setTimeout(() => el.classList.remove('new'), 500)
   return c
 }
-function fill (c, name, heroId, state, vol) {
+function fill (c, name, heroId, state, vol, dead) {
+  c.el.classList.toggle('dead', !!dead)
   const h = heroInfo(heroId)
   c.name.textContent = name || 'Player'
   c.hero.textContent = h.name || (heroId ? 'Hero ' + heroId : '')
@@ -274,12 +306,12 @@ function drawCards () {
   const live = new Set(), groups = { friend: [], enemy: [] }
   if (room) {
     const me = card('me'); live.add('me'); groups.friend.push(me)
-    fill(me, (clean(game && game.name) || 'You') + ' (you)', game && game.hero, muted() ? 'Muted' : 'Mic live', 1)
+    fill(me, (clean(game && game.name) || 'You') + ' (you)', game && game.hero, muted() ? 'Muted' : 'Mic live', 1, meDeadAt)
     for (const p of peers()) {
       const c = card(p.id); live.add(p.id); (p.side === 'friend' ? groups.friend : groups.enemy).push(c)
       const alias = shownAs(p)
-      c.alias.textContent = p.test ? '' : alias ? 'Shown as ' + alias + ' in your game' : '✓ Name confirmed'; c.alias.className = alias ? 'alias odd' : 'alias'
-      fill(c, p.name + (p.test ? ' (test page)' : ''), p.hero, p.muted ? 'Muted by you' : p.vol > 0 ? 'Volume ' + Math.round(p.vol * 100) + '%' : 'Out of range', p.vol)
+      c.alias.textContent = alias ? 'Shown as ' + alias + ' in your game' : '✓ Name confirmed'; c.alias.className = alias ? 'alias odd' : 'alias'
+      fill(c, p.name, p.hero, p.muted ? 'Muted by you' : p.vol > 0 ? 'Volume ' + Math.round(p.vol * 100) + '%' : p.deadAt ? 'In ghost chat' : meDeadAt ? "Alive, can't hear them" : 'Out of range', p.vol, p.deadAt)
       c.btn.textContent = p.muted ? 'Unmute' : 'Mute'; c.btn.setAttribute('aria-label', c.btn.textContent + ' ' + p.name)
     }
   }
@@ -296,6 +328,7 @@ function details () {
     'Link servers: ' + online + '/3', 'Voice: ' + (room ? room.info() + '. Refused ' + room.refused() : 'off'),
     'Me: ' + (g ? (g.name || 'no name') + ', hero ' + (g.hero || '?') + ', range ' + (g.range || '?') + '%' : '-'),
     'Match: ' + (g ? roster().map(x => x.n + '/' + (x.h || '?') + '/' + (x.s || '?')).join(', ') || 'none' : '-'),
+    'Dead: ' + ((g && g.dead ? ['you'] : []).concat(peers().filter(p => p.deadAt).map(p => p.name)).join(', ') || 'nobody') + ', living teammates while dead: ' + (g ? Math.round(ghostVolume() * 100) + '%' : '?'),
     'Score: ' + (g && g.score ? g.score.join('-') : 'none') + ', open voice: ' + !!(g && g.open) + ', ending: ' + (g && typeof g.end === 'number' ? g.end + ' s' : 'no'),
     ...peers().map(p => '  ' + p.name + (shownAs(p) ? ' (shown as ' + shownAs(p) + ')' : ' (name confirmed)') + ': ' + (p.side || 'unknown') + ', icon ' + (p.icon || 'not matched') + ', volume ' + Math.round(p.vol * 100) + '%, their range ' + (p.range || '?') + '%'),
     'Icons: ' + ([...icons].map(([n, i]) => n + '/' + i.side + '/' + Math.round(i.vol * 100) + '%').join(', ') || 'none'), navigator.userAgent].join('\n')
@@ -314,7 +347,8 @@ function draw () {
           : !g ? 'Waiting for Deadlock'
             : micState === 'blocked' || micState === 'ask' ? 'Allow the microphone to join automatically'
               : left() ? 'You left voice for this match' : 'Ready. You will join when a match starts'
-  $('phase').textContent = ending ? 'Everyone can hear each other' : room && g && g.open ? 'Buying phase: everyone can hear each other' : ''
+  $('phase').textContent = ending ? 'Everyone can hear each other' : room && g && g.open ? 'Buying phase: everyone can hear each other'
+    : room && g && meDeadAt ? 'Ghost chat: you hear other dead players' + (game.team !== false && ghostVolume() ? ' and your team' : '') + '. The living can\'t hear you.' : ''
   $('score').textContent = g && g.score ? 'Round ' + (g.score[0] + g.score[1] + (Math.max(...g.score) < 3 ? 1 : 0)) + ', ' + g.score[0] + ' - ' + g.score[1] : ''
   $('live').textContent = room ? (muted() ? 'Microphone muted' : 'Microphone live') : 'Microphone off'
   $('live').className = 'live' + (room && !muted() ? ' on' : '')
@@ -338,7 +372,6 @@ $('allow').onclick = async () => {
 }
 $('mute').onclick = () => command({ mute: !muted() })
 $('leave').onclick = () => command({ leave: !left() })
-$('allowTest').onchange = e => { allowTest = e.target.checked; if (room) room.seats(); draw() }
 $('more').ontoggle = draw
 $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText(details()); $('copy').textContent = 'Copied' } catch (e) { $('more').open = true; draw(); getSelection().selectAllChildren($('details')); $('copy').textContent = 'Press Ctrl+C' }
@@ -401,6 +434,7 @@ async function start () {
   await setPair(store.get('linked'))
   await askPair(fromUrl)
   loadHeroes(store, draw)
+  try { stopCounter = counter(gameAlive, () => !!room || busy, showOnline) } catch (e) { console.warn('ProxLock counter', e) }
   every(120, voices)
   every(1000, () => {
     if (off) return

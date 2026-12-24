@@ -1,11 +1,11 @@
-// ProxLock 1.9. Reads only what Deadlock's own interface shows this player.
+// ProxLock 2.0. Reads only what Deadlock's own interface shows this player.
 (function () {
   "use strict";
-  var TAG = "[ProxLock] ", VERSION = "1.9";
+  var TAG = "[ProxLock] ", VERSION = "2.0";
   var SITE = "PROXLOCK_SITE_~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~".replace(/\s+$/, "");
   var ready = SITE.indexOf("PROXLOCK_SITE_") !== 0;
   var ctx = $.GetContextPanel(), hud = ctx, cache = {}, ui = {}, bridge = null;
-  var set = { range: 10, muted: false, team: true, auto: true, theme: "proxlock", x: -1, y: -1 }, dirty = false, loaded = false;
+  var set = { range: 10, muted: false, team: true, ghost: 50, auto: true, fun: false, theme: "proxlock", x: -1, y: -1 }, dirty = false, loaded = false;
   var page = null, pageAt = 0, lastTitle = "", sentHash = "", sentAt = 0, startedAt = Date.now(), autoTried = false;
   var room = { key: "", at: 0, code: "", gone: 0 }, end = { at: 0, off: 0 }, leftKey = "", ack = "";
   // Same names and colors as the themes in docs/index.html.
@@ -13,10 +13,19 @@
     proxlock: { name: "ProxLock", bg: "#101614ee", bar: "#ffffff0a", btn: "#3a4a44", line: "#33443d", text: "#ffffff", soft: "#b8c7c0", go: "#8ff0c0", enemy: "#ff9d7a", warn: "#ffd75e", bad: "#ff8a80" },
     midnight: { name: "Midnight", bg: "#0e1424ee", bar: "#ffffff0a", btn: "#2c3a5c", line: "#33436a", text: "#f2f5ff", soft: "#b4bfd9", go: "#8ab8ff", enemy: "#ff9aa8", warn: "#ffd98a", bad: "#ff8f8f" },
     brass: { name: "Brass", bg: "#1d150eee", bar: "#ffffff0a", btn: "#4d3a22", line: "#5a4529", text: "#fbf1dd", soft: "#cdbb9b", go: "#e9b95c", enemy: "#f08a6c", warn: "#ffe08a", bad: "#ff8a70" },
-    contrast: { name: "High contrast", bg: "#000000ff", bar: "#222222ff", btn: "#333333", line: "#777777", text: "#ffffff", soft: "#e6e6e6", go: "#00ff9c", enemy: "#ffb000", warn: "#ffff00", bad: "#ff8080" }
+    contrast: { name: "High contrast", bg: "#000000ff", bar: "#222222ff", btn: "#333333", line: "#777777", text: "#ffffff", soft: "#e6e6e6", go: "#00ff9c", enemy: "#ffb000", warn: "#ffff00", bad: "#ff8080" },
+    // Characters: the game's own color for each one, made readable. mark = their reticle, face = their hero number.
+    abrams: { name: "Abrams", face: 6, bg: "#0a1519ee", bar: "#ffffff0a", btn: "#1f4450", line: "#2a5564", text: "#f1fbff", soft: "#aecbd4", go: "#5fd0ec", enemy: "#ff9d7a", warn: "#ffd75e", bad: "#ff8a80" },
+    infernus: { name: "Infernus", face: 1, bg: "#1a0c08ee", bar: "#ffffff0a", btn: "#55281b", line: "#653323", text: "#fff5f1", soft: "#dbbcb0", go: "#ff9a70", enemy: "#ffd166", warn: "#fff0a0", bad: "#ff8a9a" },
+    seven: { name: "Seven", face: 2, bg: "#181108ee", bar: "#ffffff0a", btn: "#513a1d", line: "#61482a", text: "#fff8ec", soft: "#d6c3a8", go: "#ffbe70", enemy: "#ff8577", warn: "#ffe98a", bad: "#ff8a80" },
+    geist: { name: "Lady Geist", face: 4, bg: "#07150fee", bar: "#ffffff0a", btn: "#1c4a38", line: "#285a47", text: "#f0fff8", soft: "#aed0c2", go: "#4fe0a4", enemy: "#ff9d7a", warn: "#ffd75e", bad: "#ff8a80" },
+    vyper: { name: "Vyper", mark: "viper", bg: "#130c19ee", bar: "#ffffff0a", btn: "#42294f", line: "#533562", text: "#fbf5ff", soft: "#cbb8d6", go: "#d6a3f5", enemy: "#ffb070", warn: "#ffe08a", bad: "#ff8a9a" },
+    mina: { name: "Mina", mark: "vampirebat", bg: "#180a0fee", bar: "#ffffff0a", btn: "#4f2330", line: "#612e3d", text: "#fff3f6", soft: "#d8b5bf", go: "#ff8fab", enemy: "#ffc46b", warn: "#ffe98a", bad: "#ff9a80" },
+    billy: { name: "Billy", mark: "punkgoat", bg: "#180a16ee", bar: "#ffffff0a", btn: "#4f2248", line: "#612d58", text: "#fff3fd", soft: "#d8b5d0", go: "#f585e4", enemy: "#ffc46b", warn: "#ffe98a", bad: "#ff9a80" },
+    paige: { name: "Paige", mark: "bookworm", bg: "#0c1318ee", bar: "#ffffff0a", btn: "#2b4350", line: "#385364", text: "#f4fbff", soft: "#b9cad5", go: "#b3dcf7", enemy: "#ffab8f", warn: "#ffe08a", bad: "#ff8a80" }
   };
   function T() { return THEMES[set.theme] || THEMES.proxlock; }
-  var settings = false, dev = true, rows = [], last = {}, drag = null, details = false, errors = 0, lastLog = 0;
+  var settings = false, dev = false, win = null, shown = { key: "", at: 0 }, party = { room: "", met: {}, want: false, at: 0 }, rows = [], last = {}, drag = null, details = false, errors = 0, lastLog = 0;
 
   function ok(p) { try { return !!p && (typeof p.IsValid !== "function" || p.IsValid()); } catch (e) { return false; } }
   function has(p, c) { try { return ok(p) && p.BHasClass(c); } catch (e) { return false; } }
@@ -154,7 +163,7 @@
   }
   var heroNames = {};
   function readPlayers() {
-    var bar = game("TopBar"), out = { list: [], me: "", hero: "", heroes: {} }, mine = "";
+    var bar = game("TopBar"), out = { list: [], me: "", hero: "", heroes: {}, dead: false }, mine = "";
     ["TeamFriendly", "TeamEnemy"].forEach(function (id) {
       var team = null, box = null;
       try { team = bar && bar.FindChildTraverse(id); box = team && team.FindChildTraverse("PlayersContainer"); } catch (e) {}
@@ -163,10 +172,12 @@
         if (!n || n === "#" || n === "...") return;
         try { h = prop(p.FindChildTraverse("HeroBadge"), "heroid"); } catch (e) {}
         if (!/^[1-9]\d*$/.test(h)) h = "";
-        out.list.push({ n: n, h: h, s: id, k: id });
+        var row = { n: n, h: h, s: id, k: id };
+        if (has(p, "Dead")) row.d = 1; // the game's own mark for a dead player
+        out.list.push(row);
         if (h) heroNames[h] = text(byClass(p, "HeroName")[0]);
         if (["IsLocalPlayer", "LocalPlayer", "localPlayer", "is_local_player", "isLocalPlayer", "local_player", "localplayer"].some(function (c) { return has(p, c); })) {
-          out.me = n; out.hero = h; mine = id;
+          out.me = n; out.hero = h; out.dead = !!row.d; mine = id;
         }
       });
     });
@@ -280,10 +291,11 @@
     if (!loaded) {
       loaded = true;
       var saved = page.settings || {};
-      ["range", "muted", "team", "auto", "theme", "x", "y"].forEach(function (k) { if (typeof saved[k] === typeof set[k]) set[k] = saved[k]; });
+      ["range", "muted", "team", "ghost", "auto", "fun", "theme", "x", "y"].forEach(function (k) { if (typeof saved[k] === typeof set[k]) set[k] = saved[k]; });
       if (!THEMES[set.theme]) set.theme = "proxlock";
       restyle();
-      set.range = Math.max(3, Math.min(100, Math.round(set.range)));
+      set.range = Math.max(3, Math.min(15, Math.round(set.range)));
+      if ([0, 50, 100].indexOf(set.ghost) < 0) set.ghost = 50;
     }
   }
   // Mute and leave can also be pressed on the voice page. Each press has its own number and is used once.
@@ -312,16 +324,21 @@
     catch (e) { log("could not open the voice page: " + e); }
   }
 
+  var NOTE = "Point at a setting to see what it does.";
   function make(type, parent, id, style) {
     var p = $.CreatePanel(type, parent, id || "");
     Object.keys(style || {}).forEach(function (k) { try { p.style[k] = style[k]; } catch (e) {} });
     return p;
   }
-  function button(parent, id, label, fn) {
+  function button(parent, id, label, fn, note) {
     var b = make("Button", parent, id, { padding: "5px 10px", marginRight: "6px", backgroundColor: T().btn });
     var l = make("Label", b, "", { color: T().text, fontSize: "15px" });
     l.text = label;
     b.SetPanelEvent("onactivate", fn);
+    if (note) {
+      b.SetPanelEvent("onmouseover", function () { if (ok(ui.note)) ui.note.text = note; });
+      b.SetPanelEvent("onmouseout", function () { if (ok(ui.note) && ui.note.text === note) ui.note.text = NOTE; });
+    }
     return l;
   }
   // The game moves an invisible panel along with the mouse. The window follows it.
@@ -367,8 +384,8 @@
   }
   function resetPosition() { set.x = set.y = -1; dirty = true; restyle(); }
   // Builds the window again on the next tick, with the current theme.
-  function restyle() { [ui.box, ui.pill].forEach(function (p) { if (ok(p)) p.DeleteAsync(0); }); ui.box = ui.pill = null; }
-  function nextTheme() { var k = Object.keys(THEMES); set.theme = k[(k.indexOf(set.theme) + 1) % k.length]; restyle(); }
+  function restyle() { [ui.box, ui.pill, ui.tab].forEach(function (p) { if (ok(p)) p.DeleteAsync(0); }); ui.box = ui.pill = ui.tab = null; }
+  function nextTheme(step) { var k = Object.keys(THEMES); set.theme = k[(k.indexOf(set.theme) + step + k.length) % k.length]; restyle(); }
   // This menu can refuse the direct copy command, so copy through a text box as well.
   function copyDetails() {
     var t = report(), done = false;
@@ -389,6 +406,7 @@
     var c = T();
     rows = [];
     ui.box = make("Panel", parent, "ProxLock", { flowChildren: "down", width: "430px", padding: "12px", backgroundColor: c.bg, border: "1px solid " + c.line, borderRadius: "6px", horizontalAlign: "right", verticalAlign: "center", marginRight: "24px", zIndex: "900" });
+    backdrop(c);
     ui.bar = make("Panel", ui.box, "ProxDrag", { flowChildren: "right", width: "100%", backgroundColor: c.bar, padding: "2px 6px" });
     ui.bar.hittest = true;
     label(ui.bar, { color: c.go, fontSize: "20px" }).text = "ProxLock " + VERSION;
@@ -410,21 +428,98 @@
     ui.more = button(row(ui.menu), "ProxSettings", "", function () { settings = !settings; tick2(); });
 
     ui.settings = make("Panel", ui.menu, "ProxSettingsBox", { flowChildren: "down", marginTop: "2px" });
-    var a = row(ui.settings), b = row(ui.settings);
-    ui.team = button(a, "ProxTeam", "", change(function () { set.team = !set.team; }));
-    ui.theme = button(b, "ProxTheme", "", change(nextTheme));
-    ui.auto = button(b, "ProxAuto", "", change(function () { set.auto = !set.auto; }));
-    ui.devButton = button(row(ui.settings), "ProxDev", "", function () { dev = !dev; tick2(); });
+    var a = row(ui.settings), b = row(ui.settings), g = row(ui.settings), h = row(ui.settings);
+    ui.team = button(a, "ProxTeam", "", change(function () { set.team = !set.team; }), "Turn this off to never hear your own team through ProxLock.");
+    ui.auto = button(a, "ProxAuto", "", change(function () { set.auto = !set.auto; }), "Opens the voice page by itself when you start Deadlock, while you are in the Hideout.");
+    ui.ghost = button(b, "ProxGhost", "", change(function () { set.ghost = set.ghost === 50 ? 100 : set.ghost === 100 ? 0 : 50; }), "Only works while you are dead. Sets how loud your living teammates are: 50%, 100% or off.");
+    button(g, "ProxThemeBack", "<", change(function () { nextTheme(-1); }), "Previous color theme.");
+    ui.theme = button(g, "ProxTheme", "", change(function () { nextTheme(1); }), "Changes the colors here and on the voice page.");
+    button(g, "ProxThemeNext", ">", change(function () { nextTheme(1); }), "Next color theme.");
+    button(h, "ProxReset", "Reset position", resetPosition, "Puts this window back in its normal place.");
+    ui.devButton = button(h, "ProxDev", "", function () { dev = !dev; tick2(); }, "Extra tools for testing.");
     ui.dev = make("Panel", ui.settings, "ProxDevBox", { flowChildren: "down" });
-    var d = row(ui.dev), e2 = row(ui.dev), f = row(ui.dev);
-    button(d, "ProxLess", "Range -", change(function () { set.range = Math.max(3, set.range - (set.range > 20 ? 5 : 1)); }));
-    button(d, "ProxMore", "Range +", change(function () { set.range = Math.min(100, set.range + (set.range >= 20 ? 5 : 1)); }));
+    var d = row(ui.dev), e2 = row(ui.dev), f = row(ui.dev), far = "How far away you can hear people, as a share of the minimap's width. Default: 10%. Higher means you hear people from further away.";
+    button(d, "ProxLess", "Range -", change(function () { set.range = Math.max(3, set.range - 1); }), far);
+    button(d, "ProxMore", "Range +", change(function () { set.range = Math.min(15, set.range + 1); }), far);
     ui.range = label(d, { color: c.text, fontSize: "15px", marginTop: "5px" });
-    button(e2, "ProxDetails", "Details", function () { details = !details; said = 0; tick2(); });
-    ui.copy = button(e2, "ProxCopy", "Copy details", copyDetails);
-    button(f, "ProxReset", "Reset position", resetPosition);
+    button(e2, "ProxDetails", "Details", function () { details = !details; said = 0; tick2(); }, "Shows what ProxLock reads and hears, to find problems.");
+    ui.copy = button(e2, "ProxCopy", "Copy details", copyDetails, "Copies the details, so you can send them to someone.");
+    ui.fun = button(f, "ProxFunButton", "", change(function () { set.fun = !set.fun; }), "Turn this on to see something fun when ProxLock finds another player.");
+    ui.note = label(ui.settings, { color: c.soft, fontSize: "14px", width: "100%", height: "58px", marginTop: "4px" });
+    ui.note.text = NOTE;
     ui.details = label(ui.box, { color: c.soft, fontSize: "13px", width: "100%", marginTop: "8px" });
-    ui.pill = make("Label", hud, "ProxLockPill", { fontSize: "15px", padding: "4px 10px", backgroundColor: c.bg, borderRadius: "4px", horizontalAlign: "right", verticalAlign: "top", marginTop: "150px", marginRight: "24px", zIndex: "890" });
+    ui.pill = make("Label", hud, "ProxLockPill", { fontSize: "15px", padding: "4px 10px", backgroundColor: c.bg, borderRadius: "4px", horizontalAlign: "right", verticalAlign: "top", marginTop: "150px", marginRight: "24px", zIndex: "890", transitionProperty: "opacity", transitionDuration: "0.6s" });
+    ui.pill.hittest = false;
+  }
+  // The character of a theme, large and faint behind the window.
+  function backdrop(c) {
+    if (!c.mark && !c.face) return;
+    var p = make("Panel", ui.box, "ProxBackdrop", { ignoreParentFlow: "true", width: "250px", height: "250px", horizontalAlign: "center", verticalAlign: "center", opacity: c.mark ? "0.16" : "0.13" });
+    p.hittest = false;
+    try {
+      if (c.mark) {
+        p.style.backgroundImage = 'url("s2r://panorama/images/hud/crosshair/reticlecenter_' + c.mark + '_psd.vtex")';
+        p.style.backgroundSize = "100% 100%"; p.style.washColor = c.go;
+      } else {
+        var i = $.CreatePanel("CitadelHeroImage", p, "", { heroimagestyle: "icon", scaling: "stretch-to-fit-preserve-aspect" });
+        i.style.width = "100%"; i.style.height = "100%"; i.hittest = false; i.SetHeroID(c.face);
+      }
+    } catch (e) { p.visible = false; log("theme picture: " + e); }
+  }
+  // The button in the Escape menu that opens and closes the window.
+  function escButton(esc, color) {
+    if (!ok(ui.tab)) {
+      var c = T();
+      ui.tab = make("Button", esc, "ProxLockButton", { padding: "8px 18px", backgroundColor: c.bg, border: "1px solid " + c.line, borderRadius: "6px", horizontalAlign: "center", verticalAlign: "bottom", marginBottom: "40px", zIndex: "890" });
+      ui.tabText = make("Label", ui.tab, "", { fontSize: "18px" }); ui.tabText.text = "ProxLock";
+      ui.tab.SetPanelEvent("onactivate", function () { win = !win; tick2(); });
+    }
+    ui.tabText.style.color = color;
+  }
+
+  // ---- Fun-EEE mode: a short, silly dance when someone new joins the room. Off by default. ----
+  function funTick(t, quiet) {
+    var on = t && t.room;
+    if (!on) { party.room = ""; party.met = {}; party.want = false; }
+    else {
+      if (party.room !== t.room) { party.room = t.room; party.met = {}; }
+      (t.peers || []).forEach(function (p) { var k = p.n + "|" + p.h; if (!party.met[k]) { party.met[k] = 1; if (set.fun && !party.at) party.want = true; } });
+    }
+    if (!on || !set.fun) { party.want = false; party.at = 0; if (ok(ui.party)) ui.party.DeleteAsync(0); ui.party = null; return; }
+    if (!ok(ui.party)) buildParty(); // early, so the picture is loaded in time
+    if (quiet) { endParty(); return; }
+    if (party.want && !party.at) { party.want = false; party.at = now(); ui.party.visible = true; ui.party.style.opacity = "1"; danceStep(); }
+  }
+  function buildParty() {
+    var p = ui.party = make("Panel", hud, "ProxParty", { flowChildren: "down", width: "440px", padding: "14px", backgroundColor: "#101014f2", border: "6px solid #ffffff", borderRadius: "12px", horizontalAlign: "left", verticalAlign: "top", opacity: "0", zIndex: "960" });
+    p.hittest = false; p.hittestchildren = false; // clicks go through it
+    ui.partyTitle = make("Label", p, "", { fontSize: "22px", horizontalAlign: "center" }); ui.partyTitle.text = "ProxLock " + VERSION;
+    try {
+      var pic = make("CitadelHTMLPanel", p, "ProxPartyPic", { width: "200px", height: "200px", horizontalAlign: "center", marginTop: "8px" });
+      pic.hittest = false; pic.SetURL(SITE + "fun.html?v=" + VERSION);
+    } catch (e) { log("fun picture: " + e); }
+    ui.partyText = make("Label", p, "", { fontSize: "30px", width: "100%", textAlign: "center", whiteSpace: "normal", marginTop: "8px" });
+    ui.partyText.text = "OMFGGGGGG!!! Another PROXLOCKKKKK USERRRR";
+  }
+  function endParty() { if (!party.at) return; party.at = 0; if (ok(ui.party)) ui.party.visible = false; }
+  function rainbow(turn) { // colors flow around the wheel and never flash
+    return "#" + [0, 1 / 3, 2 / 3].map(function (k) {
+      var v = Math.abs(((turn + k) % 1) * 6 - 3) - 1;
+      return ("0" + Math.round(255 * (0.35 + 0.65 * Math.max(0, Math.min(1, v)))).toString(16)).slice(-2);
+    }).join("");
+  }
+  function danceStep() {
+    if (!party.at || !ok(ui.party)) return;
+    var t = (now() - party.at) / 1000, scale = Number(hud.actualuiscale_x) || 1;
+    if (t >= 5) { endParty(); return; }
+    try {
+      var w = Math.max(0, (Number(hud.actuallayoutwidth) / scale || 1920) - 460), h = Math.max(0, (Number(hud.actuallayoutheight) / scale || 1080) - 380);
+      var bounce = function (x) { return 1 - Math.abs(x % 2 - 1); }, c = rainbow(t * 0.7);
+      ui.party.style.position = Math.round(w * bounce(0.6 + t * 1.3)) + "px " + Math.round(h * bounce(0.2 + t * 1.9)) + "px 0px";
+      ui.party.style.transform = "rotateZ(" + (12 * Math.sin(t * 9)).toFixed(1) + "deg)";
+      ui.party.style.border = "6px solid " + c; ui.partyText.style.color = c; ui.partyTitle.style.color = rainbow(t * 0.7 + 0.5);
+    } catch (e) { log("fun: " + e); endParty(); return; }
+    $.Schedule(0.02, danceStep);
   }
   // One line per player: portrait that glows while they talk, name, hero and a volume bar.
   function personRow(i) {
@@ -451,7 +546,7 @@
     if (t && t.room) {
       list.push({ n: (who.me || "You") + " (you)", h: who.hero, s: "friend", v: set.muted ? 0 : 100, t: t.talking, note: set.muted ? "Muted" : "Mic live" });
       t.peers.slice(0, 11).sort(function (a, b) { return (a.s === "friend" ? 0 : 1) - (b.s === "friend" ? 0 : 1); }).forEach(function (p) {
-        list.push({ n: p.n || "Player", h: p.h, s: p.s, alias: p.q, v: p.v, t: p.t, note: p.m ? "Muted by you" : p.v > 0 ? p.v + "%" : "Out of range" });
+        list.push({ n: p.n || "Player", h: p.h, s: p.s, alias: p.q, v: p.v, t: p.t, note: p.m ? "Muted by you" : (p.d ? "Ghost" + (p.v > 0 ? " " : "") : "") + (p.v > 0 ? p.v + "%" : p.d ? "" : p.a ? "Can't hear" : "Out of range") });
       });
     }
     list.forEach(function (p, i) {
@@ -475,7 +570,10 @@
     ui.parent = want;
     if (!drag) position();
     ui.hint.visible = open;
-    ui.box.visible = open || board;
+    // The window opens by itself only when something needs your attention. Otherwise the button opens it.
+    if (!open) win = null;
+    else if (win === null) win = ui.need !== false;
+    ui.box.visible = open ? win : board;
     ui.menu.visible = open;
     ui.details.visible = details && (open || board);
   }
@@ -490,7 +588,7 @@
     if (leftKey) return ["You left voice for this match", T().soft];
     if (t.room && left !== null) return ["Match over, voice ends in " + Math.ceil(left) + " s", T().warn];
     if (t.room && t.snd === false) return ["Click once on the voice page to turn on sound", T().warn];
-    if (t.room) return [(t.peers.length ? t.peers.length + " in proximity room" : "In room, nobody else yet") + (st.open ? ", everyone can hear" : "") + (t.muted ? ", mic muted" : ", mic live"), t.muted ? T().soft : T().go];
+    if (t.room) return [(t.peers.length ? t.peers.length + " in proximity room" : "In room, nobody else yet") + (st.open ? ", everyone can hear" : st.dead ? ", ghost chat" : "") + (t.muted ? ", mic muted" : ", mic live"), t.muted ? T().soft : T().go];
     return [away || !code ? "Ready, waiting for a match" : "Joining room...", T().soft];
   }
 
@@ -501,7 +599,7 @@
     place(esc, open, !away && hudHas(["gScoreboardOpen"]));
     startBridge();
 
-    var who = away ? { list: [], me: "", hero: "", heroes: {} } : readPlayers(), round = function (x) { return Math.round(x * 100) / 100; };
+    var who = away ? { list: [], me: "", hero: "", heroes: {}, dead: false } : readPlayers(), round = function (x) { return Math.round(x * 100) / 100; };
     if (away) { room = { key: "", at: 0, code: "", gone: 0 }; end = { at: 0, off: 0 }; leftKey = ""; dropAccounts(); acc.key = ""; }
     var score = away ? null : readScore(), left = away ? null : countdown(score, over);
     // Once the match is over the room can't change any more. It only runs out.
@@ -510,7 +608,7 @@
     if (leftKey && leftKey !== room.code) leftKey = "";
     var m = code && left === null ? readMap() : null;
     ui.state = {
-      ver: VERSION, room: left === 0 || leftKey ? "" : code, left: !!leftKey, muted: set.muted, ack: ack, hero: who.hero, name: who.me, heroes: who.heroes, roster: who.list,
+      ver: VERSION, room: left === 0 || leftKey ? "" : code, left: !!leftKey, muted: set.muted, ack: ack, hero: who.hero, name: who.me, heroes: who.heroes, roster: who.list, dead: who.dead, team: set.team, ghost: set.ghost,
       speed: m && m.mySpeed !== null ? round(m.mySpeed) : null,
       icons: m && m.me ? m.others.map(function (o) { return { n: o.n, t: o.team, v: o.off ? -1 : Math.round(o.vol * 100) / 100, s: o.speed === null ? null : round(o.speed) }; }) : [],
       range: set.range, all: m && m.me ? m.all : null,
@@ -532,12 +630,21 @@
     ui.status.text = st[0]; ui.status.style.color = st[1];
     ui.pill.text = "ProxLock " + VERSION + ": " + st[0]; ui.pill.style.color = st[1];
     ui.pill.visible = !ui.box.visible && !over;
+    // The label fades 6 seconds after a change, such as finding the first player. Problems and countdowns stay.
+    ui.need = st[1] === T().warn || st[1] === T().bad;
+    var key = !t || !t.room ? st[0] : (t.peers.length ? "with" : "alone") + (t.muted ? " muted" : "") + (leftKey ? " left" : "");
+    if (key !== shown.key) shown = { key: key, at: now() };
+    ui.pill.style.opacity = ui.need || now() - shown.at < 6000 ? "1" : "0";
+    if (open) escButton(esc, st[1]);
+    funTick(t, open || who.dead || over);
     if (ui.box.visible) showPeople(t, who);
     ui.leave.text = leftKey ? "Rejoin voice" : "Leave voice";
     ui.mute.text = set.muted ? "Unmute mic" : "Mute mic";
-    ui.range.text = set.range + "% of map";
+    ui.range.text = set.range + "% of map" + (set.range === 10 ? " (default)" : "");
     ui.team.text = "Teammates: " + (set.team ? "on" : "off");
     ui.theme.text = "Theme: " + T().name;
+    ui.ghost.text = "Hear whole friendly team: " + (set.ghost ? set.ghost + "%" : "off");
+    ui.fun.text = "Fun-EEE mode: " + (set.fun ? "on" : "off");
     ui.more.text = settings ? "Hide settings" : "Settings";
     ui.settings.visible = settings;
     ui.devButton.text = dev ? "Hide dev tools" : "Dev";
@@ -552,6 +659,7 @@
       "Room: " + (last.code || "none") + (last.code && room.kind ? " from " + room.kind : "") + "   Score: " + (last.score ? last.score.join("-") : "none") + "   Open voice: " + !!(ui.state && ui.state.open) + "   Ending: " + (last.left === null || last.left === undefined ? "no" : Math.ceil(last.left) + " s"),
       "Players: " + who.list.map(function (x) { return x.n + "/" + (x.h || "?") + "/" + (x.s || "?"); }).join(", "),
       "Me: " + (who.me || "name not found") + "   hero " + (who.hero || "?") + "   " + (m && m.me ? (m.me.x * 100).toFixed(1) + ", " + (m.me.y * 100).toFixed(1) : "no position") + "   range " + set.range + "%",
+      "Dead: " + (who.list.filter(function (x) { return x.d; }).map(function (x) { return x.n; }).join(", ") || "nobody") + "   Teammates while dead: " + set.ghost + "%",
       "Steam accounts: " + accountText(who.list.length),
       "Voice: " + (t && t.info || "none") + (t && t.refused ? "   refused " + t.refused : "") + (t && t.room ? "   Ranges: me " + set.range + "%" + t.peers.map(function (p) { return ", " + p.n + " " + (p.r || "?") + "%"; }).join("") : "")];
     if (m && m.me) m.others.slice().sort(function (a, b) { return a.dist - b.dist; }).slice(0, 7).forEach(function (o) {
