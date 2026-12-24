@@ -1,41 +1,95 @@
 # ProxLock
 
-Unofficial proximity voice chat for Deadlock, including public Street Brawl. You hear players who also have ProxLock, louder when they are close to you on your minimap.
+**Proximity voice chat for Deadlock.** The closer you are to someone, the louder you hear them, enemies included.
 
-This is a proof of concept to show why Deadlock should have proximity chat. If Valve adds it, this project will be archived.
+It works in public Street Brawl, between players who have ProxLock. There is no account to create and no program to install: just one mod file and a browser page.
 
-Status: test version. It passes simulated matches, but not every part has been confirmed in real ones.
+### [Open the ProxLock page and download the mod](https://sir-it-papi.github.io/Proxlock/)
+
+> **The goal:** ProxLock is a fan-made proof of concept. It exists to show how fun proximity chat is in Street Brawl, and to encourage Valve to add it officially. If that happens, this project will be archived.
+
+## How proximity works
+
+![You hear players at full volume next to you, fading to 5% at the edge of your range, and not at all outside it](images/proximity.svg)
+
+ProxLock uses the distance between you and the other player on **your own minimap**.
+
+| Distance (share of the minimap's width) | What you hear |
+|---|---|
+| Up to 3% | 100% |
+| 4% | 78% |
+| 5% | 54% |
+| 6% | 35% |
+| 7% | 19% |
+| 9 to 10% | 5% |
+| More than 10% | Nothing |
+
+These are the default settings.
+
+- **Not on your minimap means no voice.** You can only hear an enemy that your minimap shows.
+- **Short hold.** If someone goes out of sight, you hear them for 2 more seconds at the last volume, so voices don't cut off in the middle of a word. Someone who walks out of range stays faint for 2 seconds.
+- **Teammates too.** They follow the same rule, or you can switch them off in the settings.
+
+**Sometimes everyone hears everyone**, at any distance:
+
+- before the match starts
+- in each buying phase
+- for 15 seconds after the match
+
+## What a match is like
+
+1. You load into a match. ProxLock finds the other players who have it and connects by itself.
+2. During the buying phase, everyone can talk.
+3. When the round starts, distance takes over. You hear enemies as they come close.
+4. Hold Tab to see who is connected.
+5. After the match you have 15 seconds to say good game. Then your microphone and the voice connection close.
+
+You can mute yourself or leave voice at any time, in the game or on the page.
 
 ## Install
 
-1. Open the ProxLock page and click **Download mod**. The page writes its own address into the file.
+1. Open the [ProxLock page](https://sir-it-papi.github.io/Proxlock/) and click **Download mod**.
 2. Put `pak90_dir.vpk` in `Deadlock/game/citadel/addons`.
-3. If you have never used mods, open "First time using mods?" on the page. It adds the needed lines to your own `gameinfo.gi`, without uploading it.
-4. In the Hideout, press Escape and click **Open voice page**. Check that the code matches, click the link button, and allow the microphone.
+3. If you have never used mods, open **First time using mods?** on the page. It prepares the one game file that needs a change, without uploading it.
+4. Start Deadlock. In the Hideout, press Escape and click **Open voice page**.
+5. Check that the code on the page matches the game, link them, and allow the microphone.
 
-After that it joins and leaves by itself. The same file works on Windows and on Linux with Proton.
+You only link and allow the microphone once. After that, keep the voice page open while you play, and it joins and leaves by itself. The same file works on Windows, and on Linux with Proton.
 
-## What it does
-
-- Voice depends only on distance on your minimap: full volume next to someone, then a fade to 5% at the edge of your range. If someone goes out of sight or leaves the range, you hear them for 2 more seconds.
-- Everyone hears everyone before the match, in each buying phase, and for 15 seconds after the match.
-- The match ends when a Street Brawl team reaches 3, or at the end screen in other modes. Then the microphone and all voice connections close.
-- If Deadlock closes, voice stops after 15 seconds and the page shuts down after 2 minutes.
+**Headphones are recommended**, so your microphone doesn't pick up other players.
 
 ## How it works
 
-- `mod/` reads only what Deadlock's interface already shows you. It does not read game memory or inject code.
-- The room code is made from the Steam account numbers and heroes in the match. The numbers are public IDs that stay on your PC. If they can't all be read, for example with bots, it uses the heroes alone. Names can't be used, because Deadlock shows Steam nicknames.
-- Each hero in the match has one seat. Others are refused. The page shows whether a player's name matches the one in your game.
-- `src/` is the voice page. Players find each other and talk through public MQTT relays.
-- Messages are signed, and voice can only be decoded by seat holders, who are always shown on the page.
-- Deadlock doesn't say whose icon is whose. Players share only their own speed, and `src/match.js` compares it with the icons you can see. Positions are never sent to other players.
+```mermaid
+flowchart LR
+  A["Your game<br>with the mod"] -->|"distance and heroes"| B["Your voice page"]
+  M["Your microphone"] --> B
+  B <-->|"encrypted voice"| R["Public relays"]
+  R <-->|"encrypted voice"| C["Other players'<br>voice pages"]
+```
 
-## Good to know
+- **The mod** reads only what Deadlock's interface already shows you. It does not read game memory or inject code.
+- **The voice page** handles the microphone and the sound, because a mod can't use the microphone.
+- **The room** is worked out from the players and heroes in your match, so everyone in the same match finds the same room. Steam account numbers are used for this on your PC and are not sent.
+- **The relays** are free public servers that pass on the encrypted voice.
 
-- Other players can't see your IP address. The free public relays that carry the voice can, like any website you visit.
-- The relays are meant for light use, so they can be slow or unavailable.
-- Valve has not published rules for interface mods. Use at your own risk.
+## Privacy
+
+- Other players can't see your IP address. The relays can, like any website you visit.
+- Voice is encrypted. Only the players shown on your voice page can decode it.
+- Players in your room see your name and hero. Your position on the map is never sent to them. The page shares how fast you are moving instead, to work out which minimap icon is yours.
+- ProxLock does not record voice.
+
+## Before you try it
+
+- **This is an early test version.** Expect bugs. So far it has been tried by only a few people.
+- **Use it at your own risk.** ProxLock is not made or approved by Valve, and Valve has not published rules for interface mods.
+- The relays are free and meant for light use, so voice can sometimes be slow or drop out.
+- A Deadlock update can switch mods off. If ProxLock disappears, repeat the "First time using mods?" steps.
+
+## Feedback
+
+Clips and bug reports are welcome. For a bug, open **Details for testing** on the voice page and note what happened. If you want proximity chat in Deadlock, tell Valve on the official Deadlock forum.
 
 ## Development
 
@@ -46,9 +100,5 @@ npm test
 ```
 
 `src/version.js` and `VERSION` in `mod/proxlock.js` must match. You need Node 22, Python 3 and Chrome. Themes are listed in both `mod/proxlock.js` and `docs/index.html`. The published page is the `docs` folder. Third-party licences are in `docs/LICENSES.txt`. Hero artwork belongs to Valve and is loaded from deadlock-api.com, not stored here.
-
-## Temporary test page
-
-`docs/test.html` lets a device join a room without Deadlock. Before sharing ProxLock widely, delete `docs/test.html`, `docs/test.js`, `docs/test.js.LEGAL.txt`, `src/test.js` and `test/manual.mjs`, the `src/test.js` line in `build.sh`, the `allowTest` option in `docs/index.html`, and `p.test` in `src/voice.js` and `src/room.js`.
 
 ProxLock is not made or approved by Valve.

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 460" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" role="img" aria-label="You hear players at full volume next to you, fading to 5 percent at the edge of your range, and not at all outside it.">
+  <rect width="860" height="460" rx="12" fill="#0f1513"/>
+  <circle cx="240" cy="230" r="190" fill="#8ff0c0" fill-opacity=".10" stroke="#8ff0c0" stroke-opacity=".6" stroke-dasharray="6 6"/>
+  <circle cx="240" cy="230" r="125" fill="#8ff0c0" fill-opacity=".12"/>
+  <circle cx="240" cy="230" r="61" fill="#8ff0c0" fill-opacity=".32"/>
+  <circle cx="240" cy="230" r="13" fill="#eef4f1"/>
+  <text x="240" y="265" text-anchor="middle" font-size="15" font-weight="600" fill="#eef4f1">You</text>
+  <g fill="#ff9d7a">
+    <circle cx="272" cy="198" r="10"/><circle cx="154" cy="181" r="10"/><circle cx="380" cy="308" r="10"/><circle cx="440" cy="70" r="10" fill-opacity=".45"/>
+  </g>
+  <g font-size="15" font-weight="700" fill="#0f1513" text-anchor="middle">
+    <text x="272" y="203.5">1</text><text x="154" y="186.5">2</text><text x="380" y="313.5">3</text><text x="440" y="75.5">4</text>
+  </g>
+  <g font-size="19" font-weight="600" fill="#eef4f1">
+    <text x="530" y="98">1. Next to you: 100%</text><text x="530" y="178">2. A little away: about 50%</text><text x="530" y="258">3. Edge of range: 5%</text><text x="530" y="338">4. Out of range: silent</text>
+  </g>
+  <g font-size="15" fill="#a9b9b2">
+    <text x="530" y="122">Talk as if you were side by side</text><text x="530" y="202">Quieter with every step</text><text x="530" y="282">Just a faint voice</text><text x="530" y="362">You hear nothing</text>
+  </g>
+</svg>
