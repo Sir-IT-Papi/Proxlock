@@ -7,7 +7,7 @@ import { hero as heroInfo, loadHeroes } from './heroes.js'
 import { patchMod } from './patch.js'
 import { enableMods } from './gameinfo.js'
 import { counter } from './counter.js'
-import { VERSION } from './version.js'
+import { VERSION, STILL_WORKS } from './version.js'
 
 const $ = id => document.getElementById(id)
 const store = {
@@ -31,7 +31,8 @@ const clean = s => String(s || '').normalize('NFC').replace(/[\u0000-\u001f]/g, 
 const isHero = h => /^[1-9]\d{0,5}$/.test(h || '')
 const gameAlive = () => !!game && Date.now() - gameAt < VOICE_OFF
 // Mods before 1.2 don't send a version, so no version also means old.
-const oldMod = () => gameAlive() && game.ver !== VERSION
+const oldMod = () => gameAlive() && game.ver !== VERSION && !STILL_WORKS.includes(game.ver)
+const updatable = () => gameAlive() && STILL_WORKS.includes(game.ver)
 const muted = () => cmd && 'mute' in cmd ? cmd.mute : !!(game && game.muted)
 const left = () => cmd && 'leave' in cmd ? cmd.leave : !!(game && game.left)
 
@@ -208,16 +209,18 @@ function onGame (d) {
   follow()
 }
 // The theme is chosen in the game. Remember it, so the page looks right before Deadlock connects.
+const RENAMED = { abrams: 'ocean', infernus: 'ember', seven: 'amber', geist: 'emerald', vyper: 'violet', mina: 'crimson', billy: 'bubblegum', paige: 'ice' } // the hero themes of 2.0
 function setTheme (t) {
-  if (!['proxlock', 'midnight', 'brass', 'contrast', 'abrams', 'infernus', 'seven', 'geist', 'vyper', 'mina', 'billy', 'paige'].includes(t) || document.documentElement.dataset.theme === t) return
+  t = Object.hasOwn(RENAMED, t || '') ? RENAMED[t] : t
+  if (!['proxlock', 'midnight', 'brass', 'contrast', 'ocean', 'ember', 'amber', 'emerald', 'violet', 'crimson', 'bubblegum', 'ice'].includes(t) || document.documentElement.dataset.theme === t) return
   document.documentElement.dataset.theme = t; store.set('theme', t)
 }
 let toldAt = 0, toldTalk = ''
 function tell () {
-  if (!link) return
+  if (!link || !game) return // the answer depends on the version of the mod
   toldAt = Date.now()
   link.send({
-    ver: VERSION, mic: micState, snd: !soundBlocked, muted: muted(), room: roomCode, cmd, talking,
+    ver: STILL_WORKS.includes(game.ver) ? game.ver : VERSION, latest: VERSION, mic: micState, snd: !soundBlocked, muted: muted(), room: roomCode, cmd, talking,
     info: (room ? room.info() : 'not in a room').slice(0, 500), refused: room ? room.refused() : 0,
     peers: peers().slice(0, 12).map(p => ({ n: p.name, r: p.range, i: p.icon, v: Math.round(p.vol * 100), t: !!p.talking, h: p.hero, s: p.side, m: p.muted, q: shownAs(p), ...(p.deadAt ? { d: 1 } : meDeadAt ? { a: 1 } : {}) }))
   })
@@ -338,6 +341,8 @@ function draw () {
   $('setup').hidden = !!pair || !!asked
   $('linkCard').hidden = !asked
   $('oldMod').hidden = !oldMod()
+  $('newer').hidden = !updatable()
+  $('newerText').textContent = 'You have ' + (g ? g.ver : '') + '. Voice still works, so you can update after your match.'
   $('micCard').hidden = micState === 'ready' || micState === 'live' || !pair
   $('blocked').hidden = micState !== 'blocked'
   $('status').textContent = !pair ? (asked ? 'Link to your game to start' : 'Not linked to Deadlock yet')
@@ -346,7 +351,8 @@ function draw () {
         : !online ? 'Connecting...'
           : !g ? 'Waiting for Deadlock'
             : micState === 'blocked' || micState === 'ask' ? 'Allow the microphone to join automatically'
-              : left() ? 'You left voice for this match' : 'Ready. You will join when a match starts'
+              : g.off ? 'ProxLock is turned off in the game'
+                : left() ? 'You left voice for this match' : 'Ready. You will join when a match starts'
   $('phase').textContent = ending ? 'Everyone can hear each other' : room && g && g.open ? 'Buying phase: everyone can hear each other'
     : room && g && meDeadAt ? 'Ghost chat: you hear other dead players' + (game.team !== false && ghostVolume() ? ' and your team' : '') + '. The living can\'t hear you.' : ''
   $('score').textContent = g && g.score ? 'Round ' + (g.score[0] + g.score[1] + (Math.max(...g.score) < 3 ? 1 : 0)) + ', ' + g.score[0] + ' - ' + g.score[1] : ''
@@ -378,7 +384,7 @@ $('copy').onclick = async () => {
   await sleep(2500); $('copy').textContent = 'Copy details'
 }
 addEventListener('click', playAll)
-$('download').onclick = $('download2').onclick = async () => {
+$('download').onclick = $('download2').onclick = $('download3').onclick = async () => {
   try {
     const src = new Uint8Array(await (await fetch('proxlock-mod.bin')).arrayBuffer())
     const site = new URL('.', location.href.split(/[?#]/)[0]).href

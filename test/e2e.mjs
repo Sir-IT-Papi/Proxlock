@@ -1,4 +1,5 @@
 // Two simulated Deadlock players with the real mod file, real browsers, fake microphones and a local relay.
+// OLDMOD=file gives the second player an older mod that should still work.
 // HIDDEN=1 slows page timers the way Chrome does for hidden tabs.
 import http from 'http'; import fs from 'fs'; import path from 'path'; import vm from 'vm'
 import { Aedes } from 'aedes'; import { WebSocketServer, createWebSocketStream } from 'ws'; import { chromium } from 'playwright-core'
@@ -33,7 +34,7 @@ async function player (name, team) {
     const g = navigator.mediaDevices?.getUserMedia.bind(navigator.mediaDevices); if (g) navigator.mediaDevices.getUserMedia = async c => { const s = await g(c); (window.__m ||= []).push(...s.getTracks()); return s }
     window.close = () => { window.__closed = true }
   })
-  const w = { name, ctx, voice: null, opens: 0, logs: [], events: {}, copied: '' }
+  const w = { name, ctx, voice: null, opens: 0, gen: 0, logs: [], events: {}, copied: '' }
   const hud = w.hud = new P('CitadelHud', 'Hud'), root = new P('Panel', 'x', hud); hud.actuallayoutwidth = 1920; hud.actuallayoutheight = 1080; w.esc = new P('E', 'EscapeMenu', hud); w.esc.actuallayoutwidth = 1920; w.esc.actuallayoutheight = 1080
   const map = new P('M', 'hud_minimap', hud); map.actuallayoutwidth = map.actuallayoutheight = 360; w.icons = {}
   for (const n in HERO) { const i = new P('Panel', '', map); ['map_button', 'player', 'active'].forEach(c => i.cl.add(c)); i.actuallayoutwidth = i.actuallayoutheight = 20; if (n === name) i.cl.add('localplayer'); else i.cl.add((['Amy', 'Zed'].includes(n) ? 0 : 1) === team ? 'friend' : 'enemy'); w.icons[n] = i }
@@ -44,15 +45,19 @@ async function player (name, team) {
   hud.cl.add('InHideout')
   const bridge = await ctx.newPage()
   const dl = await ctx.newPage(); await dl.goto('http://localhost:8080/pc/index.html' + Q); const [d] = await Promise.all([dl.waitForEvent('download'), dl.click('#download')]); const vpk = fs.readFileSync(await d.path()); await dl.close()
-  const a = vpk.indexOf('// ProxLock 2.0'), src = vpk.subarray(a, vpk.indexOf('})();\n', a) + 6).toString()
+  const a = vpk.indexOf('// ProxLock 2.1')
+  let src = vpk.subarray(a, vpk.indexOf('})();\n', a) + 6).toString()
+  if (process.env.OLDMOD && name === 'Bob') src = fs.readFileSync(process.env.OLDMOD, 'latin1').replace(/PROXLOCK_SITE_~+/, 'http://localhost:8080/pc/')
   class GameDate extends Date { static now () { return Date.now() + skew } }
-  const $ = { GetContextPanel: () => root, Msg: m => w.logs.push(m), Schedule: (t, f) => setTimeout(f, t * 1000),
+  const $ = { GetContextPanel: () => root, Msg: m => w.logs.push(m), Schedule: (t, f) => { const g = w.gen; setTimeout(() => { if (g === w.gen) f() }, t * 1000) },
     CreatePanel: (t, p, i) => { const n = new P(t, i, p); if (t === 'CitadelHTMLPanel') n.url = ''; n.GetPositionWithinWindow = () => n.at || { x: 0, y: 0 }; n.SetDraggable = () => {}; if (t === 'CitadelHudRankedPlayerSummary') { w.made = (w.made || 0) + 1; new P('S', 'HeroScenePanelBacker', n); for (const [k, ids] of [['Team1Players', [111, 222]], ['Team2Players', [333, 444]]]) { const b = new P('Panel', k, n); for (const a of w.bots ? [0, 0] : name === 'Bob' ? ids.slice().reverse() : ids) new P('CitadelUserName', 'UserName', new P('Panel', '', b)).accountid = a } } if (t === 'CitadelHeroImage') n.SetHeroID = h => { n.hero = h }; n.SetFocus = n.SelectAll = () => {}; if (t === 'CitadelHTMLPanel') n.SetURL = u => { n.url = u; if (/fun\.html/.test(u)) return; bridge.evaluate(x => { location.hash = x }, u.split('#')[1] || '').catch(() => {}); if (!u.includes('#')) bridge.goto(u + Q.replace('?', '&')) }; return n },
-    RegisterEventHandler: (e, p, f) => { if (e === 'HTMLTitle') setInterval(async () => { try { f(p, await bridge.title()) } catch (x) {} }, 150); else w.events[e] = f },
+    RegisterEventHandler: (e, p, f) => { const g = w.gen; if (e === 'HTMLTitle') setInterval(async () => { if (g === w.gen) try { f(p, await bridge.title()) } catch (x) {} }, 150); else w.events[e] = f },
     DispatchEvent: (e, u) => { if (e === 'CopyStringToClipboard') throw new Error('Invalid number of arguments'); if (e === 'TextEntryCopyToClipboard') { w.copied = u.text; return true } w.opens++; w.opened = u; (async () => { const p = await ctx.newPage(); w.voice = p; p.on('pageerror', x => w.logs.push('voice error ' + x)); p.on('console', m => { if (/Content Security|Refused/.test(m.text())) w.logs.push('error csp ' + m.text()) }); const [b, h] = u.split('#'); await p.goto(b + Q + '#' + h) })() } }
   w.esc.GetPositionWithinWindow = hud.GetPositionWithinWindow = () => ({ x: 0, y: 0 })
   bridge.on('pageerror', x => w.logs.push('bridge error ' + x))
-  vm.runInNewContext(src, { $, Date: GameDate, Math, JSON, console })
+  const run = () => vm.runInNewContext(src, { $, Date: GameDate, Math, JSON, console }); run()
+  // Starts the mod again. again = the game was closed for a while, otherwise only the interface loads again.
+  w.launch = async again => { w.gen++; hud.all().filter(p => /^Prox/.test(p.id)).forEach(p => p.DeleteAsync()); if (again) await bridge.evaluate(() => localStorage.setItem('proxlock.alive', '1')); run() }
   w.id = i => hud.FindChildTraverse(i); w.click = i => w.id(i).onactivate(); w.pill = () => w.id('ProxLockPill').text; w.box = () => w.id('ProxLock').all().map(x => x.text).filter(Boolean).join(' | ')
   w.menu = on => hud.cl[on ? 'add' : 'delete']('ShowEscapeMenu')
   w.vol = () => w.voice.evaluate(() => { const s = [...document.querySelectorAll('#board .card')].filter(c => c.querySelector('button')).map(c => c.querySelector('.state').textContent); return s.map(x => /Volume/.test(x) ? parseInt(x.slice(7)) / 100 : 0) })
@@ -66,7 +71,7 @@ async function player (name, team) {
   return w
 }
 const A = await player('Amy', 0), B = await player('Bob', 1), all = [A, B], on = c => all.forEach(w => w.hud.cl.add(c)), no = c => all.forEach(w => w.hud.cl.delete(c))
-for (const w of all) check(w.name + ' mod starts', await until(() => /2\.0: Voice page is not open/.test(w.pill())), w.pill())
+for (const w of all) check(w.name + ' mod starts', await until(() => /2\.[01]: Voice page is not open/.test(w.pill())), w.pill())
 
 const w1 = w => w.logs.some(x => /room ready from heroes/.test(x))
 // ---- linking ----
@@ -127,18 +132,18 @@ const box = (w, i) => w.id(i).visible
 check('label fades while all is well', await until(() => A.id('ProxLockPill').style.opacity === '0', 8000)); check('label returns for a problem', await (async () => { await A.voice.evaluate(() => { document.getElementById('leave').click() }); const back = await until(() => A.id('ProxLockPill').style.opacity === '1', 5000); await A.voice.evaluate(() => { document.getElementById('leave').click() }); return back && await until(() => /1 in proximity/.test(A.pill()), 20000) })())
 A.menu(1); await sleep(500); check('Escape shows only the button', !box(A, 'ProxLock') && A.id('ProxLockButton') && A.id('ProxLockButton').par === A.esc); A.click('ProxLockButton'); check('button opens the window', box(A, 'ProxLock') && box(A, 'ProxMenu')); A.click('ProxLockButton'); check('button closes it', !box(A, 'ProxLock')); A.click('ProxLockButton')
 { const n = () => A.box(); A.id('ProxGhost').onmouseover(); check('hover note', /Only works while you are dead/.test(n())); A.id('ProxGhost').onmouseout(); check('hover note goes away', !/Only works while/.test(n())) }
-for (const i of ['ProxTeam', 'ProxAuto', 'ProxGhost', 'ProxTheme', 'ProxReset', 'ProxDev', 'ProxLess', 'ProxMore', 'ProxDetails', 'ProxCopy', 'ProxFunButton']) if (!A.id(i).onmouseover) check('note for ' + i, false)
+for (const i of ['ProxTeam', 'ProxAuto', 'ProxGhost', 'ProxTheme', 'ProxReset', 'ProxDev', 'ProxLess', 'ProxMore', 'ProxDetails', 'ProxCopy', 'ProxFunButton', 'ProxRemind']) if (!A.id(i).onmouseover) check('note for ' + i, false)
 for (let i = 0; i < 20; i++) A.click('ProxMore'); check('range stops at 15%', /15% of map/.test(A.box())); for (let i = 0; i < 20; i++) A.click('ProxLess'); check('range stops at 3%', /\| 3% of map/.test(A.box())); for (let i = 0; i < 7; i++) A.click('ProxMore'); check('10% is the default', /10% of map \(default\)/.test(A.box()))
 { const seen = new Set(), names = []; let same = true; const lum = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(x => x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2] }, ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05) }; let low = 99
-  for (let i = 0; i < 12; i++) { A.click('ProxThemeNext'); await sleep(500); const st = A.id('ProxLock').style, name = A.box().match(/Theme: ([^|]+) \|/)[1]; names.push(name); const css = await until(async () => { const v = await A.voice.evaluate(() => { const c = getComputedStyle(document.documentElement); return ['theme', '--go', '--card', '--soft', '--bg', '--enemy', '--on'].map(k => k === 'theme' ? document.documentElement.dataset.theme : c.getPropertyValue(k).trim()) }); if (seen.has(v[0])) return false; seen.add(v[0]); const f = h => h.length === 4 ? '#' + [...h.slice(1)].map(x => x + x).join('') : h; low = Math.min(low, ratio(f(v[1]), f(v[2])), ratio(f(v[3]), f(v[2])), ratio(f(v[5]), f(v[2])), ratio(f(v[1]), f(v[6]))); return true }, 5000); same = same && css; if (/Vyper|Abrams/.test(name)) { const b = A.id('ProxBackdrop'); check('picture behind ' + name, name === 'Vyper' ? /reticlecenter_viper_psd/.test(b.style.backgroundImage) : b.c[0].hero === 6); await A.voice.screenshot({ path: '/tmp/' + name + '.png' }) } }
-  check('12 themes, game and page agree', same && seen.size === 12 && new Set(names).size === 12, names.join()); check('themes are readable', low >= 4.5, 'lowest contrast ' + low.toFixed(1)); check('no picture in the normal themes', !A.id('ProxBackdrop')) }
+  for (let i = 0; i < 12; i++) { A.click('ProxThemeNext'); await sleep(500); const st = A.id('ProxLock').style, name = A.box().match(/Theme: ([^|]+) \|/)[1]; names.push(name); const css = await until(async () => { const v = await A.voice.evaluate(() => { const c = getComputedStyle(document.documentElement); return ['theme', '--go', '--card', '--soft', '--bg', '--enemy', '--on'].map(k => k === 'theme' ? document.documentElement.dataset.theme : c.getPropertyValue(k).trim()) }); if (seen.has(v[0])) return false; seen.add(v[0]); const f = h => h.length === 4 ? '#' + [...h.slice(1)].map(x => x + x).join('') : h; low = Math.min(low, ratio(f(v[1]), f(v[2])), ratio(f(v[3]), f(v[2])), ratio(f(v[5]), f(v[2])), ratio(f(v[1]), f(v[6]))); return true }, 5000); same = same && css }
+  check('12 themes, game and page agree', same && seen.size === 12 && new Set(names).size === 12, names.join()); check('themes are readable', low >= 4.5, 'lowest contrast ' + low.toFixed(1)); check('no hero themes', !A.id('ProxBackdrop') && !/Vyper|Abrams|Geist/.test(names)) }
 
 // ---- new in 2.0: Fun-EEE ----
 check('fun mode is off by default', /Fun-EEE mode: off/.test(A.box()) && !A.id('ProxParty')); A.click('ProxFunButton'); A.menu(0); await sleep(700)
 check('ready but unseen for people already here', A.id('ProxParty') && A.id('ProxParty').style.opacity === '0')
 pos.Zed = [.9, .9]; const Z = await player('Zed', 0); Z.hud.cl.delete('InHideout'); await until(() => /Voice page is not open/.test(Z.pill())); Z.menu(1); await sleep(400); check('window opens by itself when it needs you', box(Z, 'ProxLock')); Z.click('ProxOpen'); await until(() => Z.voice && Z.voice.isVisible('#linkYes')); await Z.voice.click('#linkYes'); Z.menu(0); all.push(Z)
-check('party when someone joins', await until(() => A.id('ProxParty').visible && A.id('ProxParty').style.opacity === '1', 40000)); { const p = A.id('ProxParty'), at = Date.now(), spots = new Set(), colors = new Set(); let inside = true; while (p.visible && Date.now() - at < 9000) { spots.add(p.style.position); colors.add(p.style.border); const [x, y] = p.style.position.match(/-?\d+/g).map(Number); inside = inside && x >= 0 && y >= 0 && x <= 1460 && y <= 700; await sleep(40) } const s = (Date.now() - at) / 1000
-  check('it bounces, changes color and stops', spots.size > 50 && colors.size > 50 && inside && s > 3.5 && s < 6, s.toFixed(1) + ' s'); check('right words', /OMFGGGGGG!!! Another PROXLOCKKKKK USERRRR/.test(p.all().map(x => x.text).join())); check('gif page is used', p.all().some(x => /fun\.html/.test(x.url || ''))); check('clicks go through', p.hittest === false && p.hittestchildren === false) }
+check('party when someone joins', await until(() => A.id('ProxParty').visible && A.id('ProxParty').style.opacity === '1', 40000)); { const p = A.id('ProxParty'), at = Date.now(), spots = new Set(), colors = new Set(); let inside = true; while (p.visible && Date.now() - at < 9000) { const f = A.id('ProxPartyFly'); spots.add(f.style.position); colors.add(A.id('ProxPartyFrame').style.border); const [x, y] = f.style.position.match(/-?\d+/g).map(Number); inside = inside && x >= 0 && y >= 0 && x <= 1420 && y <= 950; await sleep(40) } const s = (Date.now() - at) / 1000
+  check('it bounces, changes color and stops', spots.size > 50 && colors.size > 50 && inside && s > 3.5 && s < 6, s.toFixed(1) + ' s'); check('words above the picture and moving around', ['ProxPartyText', 'ProxPartyFly'].every(i => A.id(i).text === 'OMFGGGGGG!!! Another PROXLOCKKKKK USERRRR') && A.id('ProxPartyMiddle').c[0].id === 'ProxPartyText' && A.id('ProxPartyMiddle').c[1].id === 'ProxPartyFrame' && !A.id('ProxPartyMiddle').style.position); check('gif page is used', p.all().some(x => /fun\.html/.test(x.url || ''))); check('clicks go through', p.hittest === false && p.hittestchildren === false) }
 check('no party for the others', !B.id('ProxParty') && !Z.id('ProxParty'))
 
 // ---- new in 2.0: ghost chat ----
@@ -162,6 +167,19 @@ Z.click('ProxLeave'); await until(async () => (await A.vol()).length === 1); all
 { const say = n => { for (let i = 0; i < n; i++) broker.publish({ topic: 'proxlock-online/1', payload: Buffer.from('0000000000000' + String(100 + i), 'hex').subarray(0, 8), qos: 0, retain: false, cmd: 'publish' }, () => {}) }
   const V = await (await browser.newContext()).newPage(); await V.goto('http://localhost:8080/pc/index.html' + Q); await sleep(2500); say(8); await sleep(1500); check('counter hidden below 10', !(await V.isVisible('#online'))); say(25); check('counter shows', await until(() => V.isVisible('#online'), 4000), await V.textContent('#online')); check('goal is on the page', /encourage Valve to add it officially/.test(await V.innerText('main'))); await V.screenshot({ path: '/tmp/visitor.png' }); check('no counter during a match', !(await A.voice.isVisible('#online'))); await V.context().close() }
 
+// ---- new in 2.1: turning ProxLock off ----
+const op = w => (w.id('ProxLockPill') || { style: { opacity: '0' } }).style.opacity, quietFor = async (w, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (op(w) !== '0') return false; await sleep(50) } return true }
+A.menu(1); await sleep(400); if (!box(A, 'ProxLock')) A.click('ProxLockButton'); A.click('ProxPower'); check('off: only the switch and settings stay', !box(A, 'ProxMain') && /Turn on ProxLock/.test(A.box())); A.menu(0)
+check('off: mic off, gone for others', await until(async () => !(await A.micOn())) && await until(async () => (await B.vol()).length === 0)); check('off: page says so', await until(async () => /turned off in the game/.test(await A.voice.textContent('#status')), 5000)); check('off: no label', await quietFor(A, 3000))
+A.hud.cl.add('gScoreboardOpen'); await sleep(500); check('off: no Tab list', !box(A, 'ProxLock')); A.hud.cl.delete('gScoreboardOpen'); await sleep(500)
+await A.launch(false); check('off: no reminder when only the interface loads again', await quietFor(A, 9000)); check('still off', /ProxLock is off/.test(A.pill()))
+await A.launch(true); check('off: one reminder at game start', await until(() => op(A) === '1' && /^ProxLock is off\. Press Escape to turn it on\.$/.test(A.pill()), 9000)); { const t = Date.now(); await until(() => op(A) === '0', 14000); const n = (Date.now() - t) / 1000; check('it fades after 10 seconds', n > 8.5 && n < 11.5, n.toFixed(1) + ' s') }
+on('InHideout'); await sleep(1000); no('InHideout'); check('no second reminder in the next match', await quietFor(A, 4000)); check('voice page is not opened while off', A.opens === 1, A.opens)
+A.menu(1); await sleep(400); check('window stays closed until asked', !box(A, 'ProxLock')); A.click('ProxLockButton'); A.click('ProxRemind'); check('reminder can be turned off', /Off reminder: off/.test(A.box())); A.menu(0); await sleep(1500)
+await A.launch(true); check('then nothing at game start', await quietFor(A, 12000))
+A.menu(1); await sleep(400); A.click('ProxLockButton'); A.click('ProxRemind'); A.click('ProxPower'); A.menu(0); check('on again: joins this match by itself', await until(() => /1 in proximity/.test(A.pill()), 60000) && await until(async () => (await B.vol()).length === 1)); check('settings are kept', /Hear whole friendly team: 50%/.test(A.box()) && /Theme: ProxLock/.test(A.box()))
+check('up to date: no update notice', !(await A.voice.isVisible('#newer')) && !A.id('ProxLock').all().some(x => x.visible && /^Update available/.test(x.text)))
+
 // ---- end of the match ----
 all.forEach(w => { w.top.cl.add('leftscore2'); w.top.cl.add('rightscore1') }); check('score on the page', await until(async () => (await A.voice.textContent('#score')) === 'Round 4, 2 - 1'), await A.voice.textContent('#score')); check('2 wins: voice stays on', !/Match over/.test(A.pill()))
 on('Team1Victory'); await sleep(1500); check('round victory screen does not end voice', !/Match over/.test(A.pill())); no('Team1Victory')
@@ -170,8 +188,9 @@ check('countdown on the page, open to all', await until(async () => /Voice ends 
 for (const w of all) check(w.name + ': mic off and room closed', await until(async () => !(await w.micOn()) && !(await w.voice.isVisible('#board')), 20000), ((Date.now() - t3) / 1000).toFixed(1) + ' s')
 await sleep(7000); check('stays closed on the results screen', !(await A.micOn()) && !(await B.micOn()))
 on('InHideout'); all.forEach(w => { w.top.cl.delete('leftscore3'); w.top.cl.delete('rightscore1') }); await sleep(1500); no('InHideout'); check('next match joins again', await until(() => /1 in proximity room/.test(A.pill())))
+{ const u = await A.voice.url(); await A.voice.goto('about:blank'); check('page closed during a call: warning stays', await until(() => /not open|opened/.test(A.pill()), 15000) && !(await until(() => op(A) === '0', 13000))); on('InHideout'); await sleep(500); no('InHideout'); await sleep(600); check('next match: warning shows', op(A) === '1' && /Voice page/.test(A.pill()), A.pill()); check('and fades', await until(() => op(A) === '0', 12000)); await A.voice.goto(u.split('#')[0]); check('page is back, others hear you again', await until(() => A.micOn(), 60000) && await until(async () => (await B.loud()) > .05, 30000) && await until(() => /1 in proximity room/.test(A.pill()))) }
 on('InHideout'); const t4 = Date.now(); check('leaving early cuts voice at once', await until(async () => !(await A.micOn()), 4000), ((Date.now() - t4) / 1000).toFixed(1) + ' s')
 all.forEach(w => { w.bots = true }); await sleep(1000); no('InHideout'); check('accounts not readable: waits, then uses heroes', !(await until(() => /in proximity/.test(A.pill()), 15000)) && await until(() => /1 in proximity room/.test(A.pill()) && w1(A), 30000)); on('InHideout')
-check('version on page and in game', (await A.voice.textContent('#version')) === 'Version 2.0' && /2\.0/.test(A.pill()))
+check('version on page and in game', (await A.voice.textContent('#version')) === 'Version 2.1' && /2\.1/.test(A.pill()))
 const errs = all.flatMap(w => w.logs.filter(x => /error|failed|can't/.test(x))); check('no errors', !errs.length, JSON.stringify(errs).slice(0, 600))
 console.log(fail.length ? 'FAILED: ' + fail : 'ALL PASSED'); process.exit(0)

@@ -11,6 +11,9 @@ let check = ''
 hash('proxlock-check|' + pair).then(h => { check = hex(h).slice(0, 4).toUpperCase() })
 let settings = {}, seenAt = 0
 try { settings = JSON.parse(store.get('settings')) || {} } catch (e) {}
+// Has the game just been started? Not when it was running in the last 3 minutes and only loaded its interface again.
+const fresh = !(Date.now() - Number(store.get('alive')) < 180000), stillAlive = () => store.set('alive', String(Date.now()))
+stillAlive(); setInterval(stillAlive, 30000)
 let link = null, online = 0, last = null, sentAt = 0, sentText = '', tab = null, tabAt = 0, beat = 0
 
 function pump () {
@@ -20,7 +23,7 @@ function pump () {
 }
 function report () {
   const alive = tab && Date.now() - tabAt < 8000
-  document.title = 'PX|' + JSON.stringify({ b: ++beat, pair, check, online, settings, opened: Number(store.get('opened')) || 0, seen: Number(store.get('seen')) || 0, tab: alive ? tab : null })
+  document.title = 'PX|' + JSON.stringify({ b: ++beat, pair, check, online, settings, fresh, opened: Number(store.get('opened')) || 0, seen: Number(store.get('seen')) || 0, tab: alive ? tab : null })
 }
 function read () {
   let m

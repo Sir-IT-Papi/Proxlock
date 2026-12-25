@@ -58,7 +58,9 @@ Dead players get their own voice chat, with both teams in it.
 5. Hold Tab to see who is connected.
 6. After the match you have 15 seconds to say good game. Then your microphone and the voice connection close.
 
-You can mute yourself or leave voice at any time, in the game or on the page. In the game, press Escape and click **ProxLock**. The settings there explain themselves when you point at them, and include color themes for eight characters.
+You can mute yourself or leave voice at any time, in the game or on the page. In the game, press Escape and click **ProxLock**. The settings there explain themselves when you point at them, and include 12 color themes.
+
+**Don't want it in a match?** Press Escape, click **ProxLock**, then **Turn off ProxLock**. It leaves voice, hides everything, and stays off until you turn it back on. It reminds you once when Deadlock starts, and you can switch that reminder off too.
 
 ## Install
 
@@ -114,6 +116,6 @@ npm run build
 npm test
 ```
 
-`src/version.js` and `VERSION` in `mod/proxlock.js` must match. You need Node 22, Python 3 and Chrome. Themes are listed in both `mod/proxlock.js` and `docs/index.html`. The published page is the `docs` folder. Third-party licences are in `docs/LICENSES.txt`. Hero artwork belongs to Valve and is loaded from deadlock-api.com or from your own game, not stored here. The character in `docs/fun.gif` belongs to Valve too.
+`src/version.js` and `VERSION` in `mod/proxlock.js` must match. `STILL_WORKS` lists older mods that can still use the page. You need Node 22, Python 3 and Chrome. Themes are listed in both `mod/proxlock.js` and `docs/index.html`. The published page is the `docs` folder. Third-party licences are in `docs/LICENSES.txt`. Hero artwork belongs to Valve and is loaded from deadlock-api.com or from your own game, not stored here. The character in `docs/fun.gif` belongs to Valve too.
 
 ProxLock is not made or approved by Valve.
